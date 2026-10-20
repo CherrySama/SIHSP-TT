@@ -30,9 +30,6 @@ _MBA_TASKS = frozenset(
         "AllegroInhandRotationGrasp",
         # #1534 starts directly on the canonical manager runtime; no legacy seam.
         "FR3JointTarget",
-        "PantheraReturn",
-        # Runtime compatibility is distinct from measured return/style success.
-        "PantheraHorizontalReturn",
         "Go2JoystickFlat",
         "StewartBalance",
     }

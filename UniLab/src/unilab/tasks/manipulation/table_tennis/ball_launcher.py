@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from numbers import Real
+from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import numpy as np
@@ -19,6 +20,7 @@ from unilab.managers.scene_entity_config import SceneEntityCfg
 if TYPE_CHECKING:
     from unilab.base.entity import Entity
     from unilab.managers._types import ManagerBasedRlEnv
+    from unilab.tasks.manipulation.table_tennis.ball_aerodynamics import BallAerodynamicsCfg
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,69 @@ class BallLaunch:
 
 
 @dataclass(frozen=True)
+class DirectFeedLauncherCfg:
+    """Independent initial-state sampling; the defaults retain the low-speed feed.
+
+    The selected profile owns velocity ranges and the caller owns flight physics.
+    No samples are rejected for being outside the robot's reachable workspace.
+    """
+
+    lateral_range: tuple[float, float] = (-0.1, 0.1)
+    speed_range: tuple[float, float] = (2.8, 3.0)
+    lateral_speed_range: tuple[float, float] = (-0.3, 0.1)
+    vertical_speed_range: tuple[float, float] = (2.25, 2.4)
+    launch_x: float = 1.35
+    launch_z: float = 1.03
+
+    def __post_init__(self) -> None:
+        for name in ("lateral_range", "speed_range", "lateral_speed_range", "vertical_speed_range"):
+            bounds = getattr(self, name)
+            if isinstance(bounds, list):
+                bounds = tuple(bounds)
+                object.__setattr__(self, name, bounds)
+            if (
+                not isinstance(bounds, tuple)
+                or len(bounds) != 2
+                or any(
+                    isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v)
+                    for v in bounds
+                )
+                or bounds[0] > bounds[1]
+            ):
+                raise ValueError(f"DirectFeedLauncherCfg {name} must contain finite ordered bounds")
+        if any(
+            isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v)
+            for v in (self.launch_x, self.launch_z)
+        ):
+            raise ValueError("DirectFeedLauncherCfg position must be finite")
+        if self.speed_range[0] <= 0:
+            raise ValueError("Direct feed forward speed must be positive")
+        if self.launch_z <= BallLauncherCfg.table_z + BallLauncherCfg.ball_radius:
+            raise ValueError("Direct feed must start above the playing surface")
+
+
+def load_pace_short_feed() -> tuple[DirectFeedLauncherCfg, BallAerodynamicsCfg]:
+    """Materialize the one owner profile used by preview and offline validation.
+
+    BallLaunch.bounce_* remains a no-drag estimate, never a drag-flight label.
+    Actual landing/apex labels must come from the measured physical trajectory.
+    """
+    from hydra.utils import instantiate
+    from omegaconf import OmegaConf
+
+    from unilab.tasks.manipulation.table_tennis.ball_aerodynamics import BallAerodynamicsCfg
+
+    profile = Path(__file__).parents[3] / "conf/feeds/pace_short.yaml"
+    cfg = OmegaConf.load(profile)
+    launcher, air_drag = instantiate(cfg.launcher, _convert_="all"), instantiate(cfg.air_drag)
+    if not isinstance(launcher, DirectFeedLauncherCfg) or not isinstance(
+        air_drag, BallAerodynamicsCfg
+    ):
+        raise TypeError("PACE Short profile must declare its launcher and air drag")
+    return launcher, air_drag
+
+
+@dataclass(frozen=True)
 class ServeLauncherCfg:
     """Slow no-initial-spin service: opponent bounce, net, receiver bounce.
 
@@ -134,11 +199,11 @@ class ServeLauncherCfg:
 
     lateral_range: tuple[float, float] = (-0.5, 0.5)
     speed_range: tuple[float, float] = (2.8, 3.0)
-    receiver_bounce_range: tuple[float, float] = (-0.96, -0.91)
+    receiver_bounce_range: tuple[float, float] = (-0.93, -0.90)
     receiver_peak_range: tuple[float, float] = (0.30, 0.34)
     launch_x: float = 1.42
-    normal_restitution: float = 0.90
-    opponent_tangential_retention: float = 0.94
+    normal_restitution: float = 0.94
+    opponent_tangential_retention: float = 0.955
     net_clearance: float = 0.03
 
     def __post_init__(self) -> None:
@@ -244,11 +309,25 @@ def _launch_vertical_speed(cfg: BallLauncherCfg, time: float) -> float:
 
 
 def sample_ball_launch(
-    rng: np.random.Generator, cfg: BallLauncherCfg | ServeLauncherCfg
+    rng: np.random.Generator, cfg: BallLauncherCfg | ServeLauncherCfg | DirectFeedLauncherCfg
 ) -> BallLaunch:
-    """Draw a legal ballistic approach without imposed spin or lateral drift."""
+    """Draw one initial state; direct feeds are not filtered for legality."""
     lateral = float(rng.uniform(*cfg.lateral_range))
     speed = float(rng.uniform(*cfg.speed_range))
+    if isinstance(cfg, DirectFeedLauncherCfg):
+        velocity_y = float(rng.uniform(*cfg.lateral_speed_range))
+        velocity_z = float(rng.uniform(*cfg.vertical_speed_range))
+        gravity = BallLauncherCfg.gravity
+        plane = BallLauncherCfg.table_z + BallLauncherCfg.ball_radius
+        time = (
+            velocity_z + math.sqrt(velocity_z**2 + 2 * gravity * (cfg.launch_z - plane))
+        ) / gravity
+        return BallLaunch(
+            position=(cfg.launch_x, lateral, cfg.launch_z),
+            linear_velocity=(-speed, velocity_y, velocity_z),
+            bounce_position=(cfg.launch_x - speed * time, lateral + velocity_y * time, plane),
+            bounce_time=time,
+        )
     if isinstance(cfg, ServeLauncherCfg):
         receiver_x = float(rng.uniform(*cfg.receiver_bounce_range))
         peak = float(rng.uniform(*cfg.receiver_peak_range))
@@ -267,7 +346,7 @@ def sample_ball_launch(
 def launch_random_ball(
     env: ManagerBasedRlEnv,
     env_ids: np.ndarray | None,
-    launcher_cfg: BallLauncherCfg | ServeLauncherCfg,
+    launcher_cfg: BallLauncherCfg | ServeLauncherCfg | DirectFeedLauncherCfg,
     asset_cfg: SceneEntityCfg,
 ) -> None:
     """Stage random ball states through the existing reset transaction."""

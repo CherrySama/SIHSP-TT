@@ -1,0 +1,25 @@
+# Independent supervised baseline; no PPO, policy observations or rewards change.
+history_len: 5
+observation_dt: 0.02
+hidden_sizes: [128, 128]
+learning_rate: 0.0005
+batch_size: 1024
+max_epochs: 300
+patience: 25
+train_serves: 4096
+validation_serves: 512
+test_serves: 1024
+train_seed: 30007
+validation_seed: 40007
+test_seed: 70007
+model_seed: 61016
+training_noise_max_std: 0.005
+training_noise_seed: 62016
+validation_noise_std: 0.005
+validation_noise_seed: 72016
+test_noise_seed: 92016
+noise_eval_std: [0.0, 0.001, 0.005, 0.02]
+early_lead_time: 0.15
+tolerance_m: 0.03
+cpu_threads: 2
+collection_workers: 4

@@ -7,9 +7,42 @@ import pytest
 
 from unilab.tasks.manipulation.table_tennis.ball_launcher import (
     BallLauncherCfg,
+    DirectFeedLauncherCfg,
     ServeLauncherCfg,
     sample_ball_launch,
 )
+
+
+def test_direct_feed_samples_independent_velocity_without_filtering() -> None:
+    cfg = DirectFeedLauncherCfg()
+    rng, replay = np.random.default_rng(41), np.random.default_rng(41)
+    launches = [sample_ball_launch(rng, cfg) for _ in range(100)]
+    assert launches == [sample_ball_launch(replay, cfg) for _ in launches]
+    for launch in launches:
+        position = np.asarray(launch.position)
+        velocity = np.asarray(launch.linear_velocity)
+        impact = position + velocity * launch.bounce_time
+        impact[2] -= 4.905 * launch.bounce_time**2
+        np.testing.assert_allclose(impact, launch.bounce_position)
+        assert cfg.lateral_speed_range[0] <= velocity[1] <= cfg.lateral_speed_range[1]
+        assert cfg.vertical_speed_range[0] <= velocity[2] <= cfg.vertical_speed_range[1]
+    # A deliberately bad range remains observable instead of being resampled.
+    bad = DirectFeedLauncherCfg(vertical_speed_range=(-2.0, -2.0))
+    assert sample_ball_launch(np.random.default_rng(41), bad).bounce_position[0] > 0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"speed_range": (0.0, 1.0)},
+        {"lateral_speed_range": (1.0, -1.0)},
+        {"vertical_speed_range": (0.0, float("nan"))},
+        {"launch_z": 0.77},
+    ],
+)
+def test_direct_feed_invalid_numeric_parameters_fail_before_reset(overrides):
+    with pytest.raises(ValueError):
+        DirectFeedLauncherCfg(**overrides)
 
 
 def test_launches_are_reproducible_and_satisfy_correlated_bounce_constraint() -> None:

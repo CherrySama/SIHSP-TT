@@ -34,6 +34,8 @@ def test_table_contact_phase_and_impact_speed_stability():
                     break
             assert contact and penetration <= 0.006
             restitution = np.sqrt(2 * 9.81 * peak) / impact_speed
-            assert 0.88 <= restitution <= 0.92
+            # The 245 mm drag-on drop target needs about 0.94 contact restitution;
+            # this phase scan isolates the contact by keeping air drag off.
+            assert 0.93 <= restitution <= 0.95
             heights.append(peak)
         assert np.ptp(heights) <= 0.015

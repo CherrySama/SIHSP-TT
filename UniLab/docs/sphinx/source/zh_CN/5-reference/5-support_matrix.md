@@ -71,8 +71,6 @@ uv run scripts/generate_support_matrix.py --write
 | PPO (torch) | `allegro_inhand_grasp` (allegro inhand grasp) | Tested | - | Tested | - | - | - | - | - |
 | PPO (torch) | `fr3_joint_target` (fr3 joint target) | - | - | - | - | - | - | - | Configured |
 | PPO (torch) | `g1_box_tracking` (g1 box tracking) | Tested | - | Tested | - | - | - | - | - |
-| PPO (torch) | `panthera_horizontal` (panthera horizontal) | Tested | - | - | - | - | - | - | - |
-| PPO (torch) | `panthera_return` (panthera return) | Tested | - | - | - | - | - | - | - |
 | PPO (torch) | `stewart_balance` (stewart balance) | Tested | - | Tested | - | - | - | - | - |
 | APPO (torch) | `go2_joystick_flat` (Go2 joystick) | Tested | - | Tested | - | - | - | - | Registered |
 | APPO (torch) | `g1_walk_flat` (G1 walk flat) | Tested | Registered | Registered | Registered | Registered | Registered | Registered | - |

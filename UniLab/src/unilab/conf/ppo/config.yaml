@@ -124,9 +124,6 @@ interactive:
   keyboard: false
   keyboard_step_lin: 0.1
   keyboard_step_ang: 0.2
-  terminal_reset_mode: immediate
-  terminal_endline_x: 1.37
-  terminal_hold_max_steps: 300
 
 viser:
   port: 8080

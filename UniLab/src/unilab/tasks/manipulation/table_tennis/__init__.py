@@ -13,15 +13,11 @@ if TYPE_CHECKING:
     from unilab.tasks.manipulation.table_tennis.config import (
         build_panthera_table_tennis_env_cfg as build_panthera_table_tennis_env_cfg,
     )
-    from unilab.tasks.manipulation.table_tennis.training import (
-        build_panthera_return_env_cfg as build_panthera_return_env_cfg,
-    )
 
 _EXPORT_MODULES = {
     "BallLauncherCfg": "ball_launcher",
     "ServeLauncherCfg": "ball_launcher",
     "build_panthera_table_tennis_env_cfg": "config",
-    "build_panthera_return_env_cfg": "training",
 }
 
 
@@ -38,5 +34,4 @@ __all__ = [
     "BallLauncherCfg",
     "ServeLauncherCfg",
     "build_panthera_table_tennis_env_cfg",
-    "build_panthera_return_env_cfg",
 ]

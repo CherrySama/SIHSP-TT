@@ -10,6 +10,10 @@ orphan: true
 - Supersedes: None
 - Superseded by: None
 
+## 2026-10-16 实现边界更新
+
+本 ADR 的公共 backend/env 接口决策继续有效。Panthera 旧回球 PPO、参考挥拍、解析预测和预备控制已清理，`PantheraReturn` 与 `PantheraHorizontalReturn` 不再注册。下面的任务设计说明保留为历史背景，不代表当前可运行任务。当前乒乓球模块只保留基础场景、发球器、物理验证和独立 MLP。
+
 ## Context
 
 回球训练需要在每个已完成的物理子步记录碰撞，包括控制周期内的短暂触拍和最后一个子步。
@@ -23,7 +27,7 @@ MuJoCo 私有 model/data 实现，也不能把预览程序复制为第二套训�
 UniLab env 的 `physics_backend` 返回公共 SimBackend；close 时解除子步观察者。
 任务 action term 负责准备与挥拍轨迹、事件状态，配置、奖励和终止条件由 owner YAML 声明。
 
-横拍变体 `PantheraHorizontalReturn` 复用这一 runtime：共享 stroke owner 负责确定性
+历史横拍变体 `PantheraHorizontalReturn` 曾复用这一 runtime：共享 stroke owner 负责确定性
 准备、参考轨迹和逐子步 URDF 守卫；PPO 控制单调参考时钟与小幅关节修正。
 零动作推进参考时钟，等待动作通过有限加速度降至零，时间重参数化同时处理参考速度和
 加速度。策略初始均值为参考动作并保留随机探索，后续仍使用正式 RSL-RL PPO 更新。
@@ -40,8 +44,8 @@ Manager-Based 接口兼容，不代表已完成能力验收。
   伺服 PD、motor 动力学耦合、限力及 control 限幅由 adapter 实现；受约束或饱和时不保证
   实际加速度严格等于目标。
 - 未实现这些能力的 adapter 明确拒绝非空绑定，不静默降级。
-- PantheraReturn 当前仅注册 MuJoCo。局部开发使用旁边的 UniSim editable 源码，发布前须
-  将此依赖换成包含这些公共能力的正式版本；不声称已发布新版 UniSim。
+- 历史 PantheraReturn 仅注册 MuJoCo，现已移除。当前工程内置 UniSim 源码并通过相对
+  editable 依赖使用这些公共能力；不据此声称已发布新版 UniSim。
 
 ## Alternatives Considered
 
@@ -58,17 +62,9 @@ Manager-Based 接口兼容，不代表已完成能力验收。
 
 - `src/unilab/envs/manager_based_rl_env.py`
 - `src/unilab/managers/_types.py`
-- `src/unilab/tasks/manipulation/table_tennis/return_control.py`
-- `src/unilab/tasks/manipulation/table_tennis/return_events.py`
-- `src/unilab/conf/ppo/task/panthera_return/base.yaml`
-- `src/unilab/tasks/manipulation/table_tennis/stroke_control.py`
-- `src/unilab/tasks/manipulation/table_tennis/horizontal_return.py`
-- `src/unilab/tasks/manipulation/table_tennis/horizontal_policy.py`
-- `src/unilab/conf/ppo/task/panthera_horizontal/base.yaml`
-- `tests/tasks/manipulation/table_tennis/test_horizontal_return.py`
-- `tests/tasks/manipulation/table_tennis/test_return_runtime.py`
-- `tests/tasks/manipulation/table_tennis/test_return_events.py`
 - `../UniSim/src/unisim/backend/base.py` 和 MuJoCo adapter 的 tracking 实现与测试。
+
+旧任务专用源码、配置和测试随 2026-10-16 基础工程清理移除；历史训练与验证结果仍保留在工程根目录 `runs/`，重放需对应历史源码。
 
 ## Related Documents
 

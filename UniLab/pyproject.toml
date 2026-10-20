@@ -121,7 +121,6 @@ superdex = [
 # Dev/CI exercises the APPO/off-policy/multi-GPU paths, so the optional
 # unilab-rl runtime stays installed in the dev environment.
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pyright>=1.1.408", "unilab-rl==1.3.2"]
-table-tennis = ["sihsp-tt-core"]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
@@ -134,7 +133,6 @@ url = "https://download-r2.pytorch.org/whl/cu130"
 explicit = true
 
 [tool.uv.sources]
-sihsp-tt-core = { path = "..", editable = true }
 unisim-core = { path = "../UniSim", editable = true }
 torch = [
     { index = "r2-cu130", marker = "sys_platform=='linux' and platform_machine=='aarch64'" },

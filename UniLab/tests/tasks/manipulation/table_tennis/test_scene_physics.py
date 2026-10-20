@@ -13,6 +13,7 @@ from unilab.assets import ASSETS_ROOT_PATH
 from unilab.tasks.manipulation.table_tennis.ball_launcher import (
     BallLaunch,
     BallLauncherCfg,
+    load_pace_short_feed,
     sample_ball_launch,
 )
 
@@ -94,12 +95,16 @@ def test_paddle_frame_origin_and_positive_z_define_contact_normal() -> None:
     assert model.body_mass[link6_id] == pytest.approx(0.340735)
 
 
-def test_table_rebound_matches_ittf_drop_window() -> None:
+@pytest.mark.parametrize("physics_dt", [0.00025, 0.000125])
+def test_table_rebound_with_air_drag_matches_245mm_target(physics_dt: float) -> None:
     model, data = _model_data()
+    model.opt.timestep = physics_dt
+    _, air_drag = load_pace_short_feed()
     ball_joint = _id(model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
     ball_qpos = model.jnt_qposadr[ball_joint]
     ball_dof = model.jnt_dofadr[ball_joint]
     ball_body = _id(model, mujoco.mjtObj.mjOBJ_BODY, "ball")
+    assert model.body_mass[ball_body] == pytest.approx(0.0027)
 
     data.qpos[ball_qpos : ball_qpos + 3] = [0.75, 0.0, 1.08]
     data.qpos[ball_qpos + 3 : ball_qpos + 7] = [1.0, 0.0, 0.0, 0.0]
@@ -109,18 +114,21 @@ def test_table_rebound_matches_ittf_drop_window() -> None:
     rebounding = False
     peak_rebound_above_table = -np.inf
     for _ in range(round(1.2 / model.opt.timestep)):
+        data.xfrc_applied[ball_body, :3] = air_drag.force(
+            data.qvel[ball_dof : ball_dof + 3], radius=0.02
+        )
         mujoco.mj_step(model, data)
         vertical_velocity = data.qvel[ball_dof + 2]
         if vertical_velocity > 0.0:
             rebounding = True
         if rebounding:
-            ball_bottom = data.xpos[ball_body, 2] - 0.02
+            ball_bottom = data.qpos[ball_qpos + 2] - 0.02
             peak_rebound_above_table = max(peak_rebound_above_table, ball_bottom - 0.76)
         if rebounding and vertical_velocity < 0.0:
             break
 
     assert rebounding
-    assert 0.23 <= peak_rebound_above_table <= 0.26
+    assert peak_rebound_above_table == pytest.approx(0.245, abs=0.002)
 
 
 def test_fixed_incoming_ball_crosses_net_then_bounces_on_robot_side() -> None:
@@ -241,9 +249,9 @@ def _validate_random_feed(model, data, launch: BallLaunch) -> tuple[float, float
         if exit_time is not None and rebounded and data.qvel[dof + 2] < 0:
             assert bounce_x is not None
             assert bounce_count == 1
-            # The retained legacy direct-feed window under the new contact
-            # calibration; slow two-bounce service has separate acceptance.
-            assert 0.33 <= peak_above_table <= 0.37
+            # The scene's 0.94 effective restitution is calibrated with drag;
+            # this legacy no-drag feed rebounds slightly higher.
+            assert 0.36 <= peak_above_table <= 0.39
             return bounce_x, peak_above_table, float(exit_time)
     pytest.fail("Random ball did not pass the end line and reach its rebound apex in 1.2 seconds")
 

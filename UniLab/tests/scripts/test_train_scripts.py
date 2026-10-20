@@ -2627,6 +2627,10 @@ def test_play_interactive_sac_overrides_pass_through():
 def test_play_interactive_runner_log_dir_uses_algo_log_name(monkeypatch: pytest.MonkeyPatch):
     import types
 
+    from unisim.backend.base import PhysicsStateLayout
+
+    from unilab.base.base import EnvPlayCapabilities
+
     mod = _play_interactive()
     captured: dict[str, object] = {}
 
@@ -2643,7 +2647,7 @@ def test_play_interactive_runner_log_dir_uses_algo_log_name(monkeypatch: pytest.
             del wrapped_env, train_cfg, device
             captured["log_dir"] = log_dir
 
-        def load(self, ckpt, load_cfg):
+        def load(self, ckpt, load_cfg, map_location):
             captured["ckpt"] = ckpt
             captured["load_cfg"] = load_cfg
 
@@ -2670,9 +2674,11 @@ def test_play_interactive_runner_log_dir_uses_algo_log_name(monkeypatch: pytest.
         obs_groups_spec={"obs": 5},
         action_space=types.SimpleNamespace(shape=(3,), low=np.full((3,), -1.0), high=np.ones((3,))),
         cfg=types.SimpleNamespace(ctrl_dt=0.02),
-        get_playback_model=lambda: object(),
+        play_capabilities=EnvPlayCapabilities(supports_physics_state_playback=True),
+        get_playback_model=lambda: types.SimpleNamespace(nq=4, nv=3, nmocap=0),
         get_scene_visual_model_file=lambda: None,
         get_physics_state_snapshot=lambda: np.zeros((1, 8), dtype=np.float32),
+        get_physics_state_layout=lambda: PhysicsStateLayout(nq=4, nv=3),
     )
 
     monkeypatch.setattr(mod.registry, "make", lambda *args, **kwargs: fake_env)
