@@ -675,6 +675,8 @@ class ManagerBasedRlEnv(NpEnv):
         if self._state is not None:
             self._state.info["steps"][ids] = 0
 
+        self._on_reset_state_committed(ids)
+
         # The read phase starts only after the reset-state transaction above
         # committed, so cached getter values are post-set_state reads shared
         # across terms (issue #1295).
@@ -709,6 +711,14 @@ class ManagerBasedRlEnv(NpEnv):
         self.extras = self._state.info if self._state is not None else {"log": log}
         self.recorder_manager.record_post_reset(ids)
         return reset_obs, {"log": log}
+
+    def _on_reset_state_committed(self, env_ids: np.ndarray) -> None:
+        """Rebuild task-owned state after reset commit and before observations.
+
+        Subclasses may reset causal sensor streams or event latches here. This
+        boundary runs after all manager resets, and before command/observation
+        computation and post-reset recording. It must not step physics.
+        """
 
     def _collect_reset_backend_timing_ms(self) -> dict[str, float]:
         timing = dict(super()._collect_reset_backend_timing_ms())

@@ -2,6 +2,14 @@
 
 [English](../en/tracking-observers.md)
 
+## 原生位置伺服总力矩包络
+
+`bind_position_servo_effort_control(joint_names, actuator_names)` 独立于逆动力学跟踪。`PositionServoEffortView` 暴露有序名称、`num_envs`、`kp`、`kd`、静态总力矩 `lower`/`upper`（亦名 `effort_lower`/`effort_upper`）和允许参考位置 `position_lower`/`position_upper`。`compute(positions, limit_callback)` 返回 `PositionServoEffortResult`，其中 `control`、`requested_effort`、`applied_effort`、`gravity_compensation`、`velocities` 均为有限 `(num_envs, njoint)` 数组。
+
+MuJoCo 每次调用都将各环境当前 q/v 复制到私有 scratch 并执行 forward。计算 `PD = clip(kp * (target - q) - kd * v, static_lower, static_upper)`，再得到 `requested = PD + G`，其中 `G` 为原生 body 重力补偿。任务纯函数 `limit_callback(v, requested)` 接收副本，返回静态界内有限且非退化的上下界，不强制包含零。`applied = clip(requested, lower, upper)` 回解为 `control = q + (applied - G + kd * v) / kp`，由原生位置 PD 加 actuator 路由重力产生相应总力矩，仍受普通求解器行为约束。不增加质量矩阵、科氏、期望加速度或逆动力学补偿。Compute 不改变在线状态或模型；调用者需在每个物理子步前调用以刷新包络。
+
+此可选 MuJoCo 能力要求标量关节、每关节单个直接单位 gear 正增益线性位置伺服、无 activation 动力学、`actuatorgravcomp=true`、关闭原生 actuator 控制与力限幅、启用静态 joint 总力限幅。参考位置必须位于保留 `ctrlrange` 与 joint limits 交集内；虚拟控制可超出该参考范围。固定 variants 和模型字段随机化在绑定及绑定后均 fail closed。其他适配器默认抛出 `NotImplementedError`。任务 TN 曲线与证据不属于 UniSim，见[能力决策](adr-capabilities.md#原生伺服包络边界)。
+
 `SimBackend.set_post_step_observer(fn)` 注册回调，在**每个已经完成的物理子步** 后接收公共 backend，包括 `step(ctrl, nsteps)` 的最后一个子步。传入 `None` 移除回调。Reset/forward 不会调用观察器。不支持的适配器注册非空观察器时抛出 `NotImplementedError`；MuJoCo 实现了这一契约。
 
 观察器只能读取公共状态和绑定传感器视图，不应 reset、step、施加力或替换观察器。 MuJoCo 拒绝递归 step。回调异常会向上传播，保留已完成的物理步并清空待施加及动态 外力；观察器通知不会回滚物理过程。

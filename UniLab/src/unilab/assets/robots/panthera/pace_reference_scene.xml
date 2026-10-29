@@ -1,0 +1,35 @@
+<mujoco model="PACE incoming counterfactual reference">
+  <!-- Robot-free counterpart of pace_scene.xml; compiled parity is tested. -->
+  <compiler angle="radian"/>
+  <option timestep="0.00025" integrator="implicitfast" gravity="0 0 -9.81"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="5 5 0.05"/>
+    <body name="table">
+      <geom name="table_top" type="box" pos="0 0 0.735" size="1.37 0.7625 0.025"
+        friction="0.35 0.005 0.0001"/>
+    </body>
+    <body name="net">
+      <geom name="net_mesh" type="box" pos="0 0 0.83625" size="0.006 0.79 0.07625"/>
+      <geom name="net_post_pos" type="cylinder" pos="0 0.79 0.83625" size="0.012 0.095"/>
+      <geom name="net_post_neg" type="cylinder" pos="0 -0.79 0.83625" size="0.012 0.095"/>
+    </body>
+    <body name="ball" pos="0.75 0 0.95">
+      <freejoint name="ball_free"/>
+      <geom name="ball_geom" type="sphere" size="0.02" mass="0.0027"
+        friction="0.20 0.005 0.0001" solref="0.01 1"/>
+    </body>
+  </worldbody>
+  <contact>
+    <pair name="ball_table_contact" geom1="ball_geom" geom2="table_top"
+      condim="3" friction="0.20 0.20 0.005 0.0001 0.0001"
+      solref="-400000 -26.8988" solimp="0.9999 0.9999 0.001 0.5 2"/>
+  </contact>
+  <sensor>
+    <contact name="reference_table" geom1="ball_geom" geom2="table_top"
+      data="found pos normal" num="4" reduce="mindist"/>
+    <contact name="reference_net" geom1="ball_geom" body2="net"
+      data="found" num="1" reduce="mindist"/>
+    <contact name="reference_floor" geom1="ball_geom" geom2="floor"
+      data="found" num="1" reduce="mindist"/>
+  </sensor>
+</mujoco>

@@ -48,6 +48,122 @@ PostStepObserverFn = Callable[[Any], None]
 TrackingControlFn = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
 TerrainHeightSampleFn = Callable[[np.ndarray], np.ndarray]
 SensorReadFn = Callable[[], np.ndarray]
+ServoEffortLimitFn = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
+
+
+@dataclass(frozen=True)
+class PositionServoEffortResult:
+    """Requested/applied total joint effort and virtual position controls, all (N, J)."""
+
+    control: np.ndarray
+    requested_effort: np.ndarray
+    applied_effort: np.ndarray
+    gravity_compensation: np.ndarray
+    velocities: np.ndarray
+
+
+@dataclass(frozen=True)
+class PositionServoEffortView:
+    """Native zero-velocity position PD plus gravity, with task-owned total-effort limits.
+
+    This is not inverse-dynamics tracking. Metadata is ordered by the supplied
+    joints/actuators; effort bounds are authored static joint-total caps.
+    """
+
+    joint_names: tuple[str, ...]
+    actuator_names: tuple[str, ...]
+    num_envs: int
+    kp: tuple[float, ...]
+    kd: tuple[float, ...]
+    effort_lower: tuple[float, ...]
+    effort_upper: tuple[float, ...]
+    position_lower: tuple[float, ...]
+    position_upper: tuple[float, ...]
+    _compute: Callable[[np.ndarray, ServoEffortLimitFn], PositionServoEffortResult] = field(
+        repr=False, compare=False
+    )
+
+    @property
+    def lower(self) -> tuple[float, ...]:
+        """Authored static total-effort lower bounds in joint order."""
+        return self.effort_lower
+
+    @property
+    def upper(self) -> tuple[float, ...]:
+        """Authored static total-effort upper bounds in joint order."""
+        return self.effort_upper
+
+    def __post_init__(self) -> None:
+        # Share the existing scalar-servo metadata validation without exporting
+        # adapter handles or allowing nonpositive position gains.
+        validated = TrackingControlView(
+            self.joint_names,
+            self.actuator_names,
+            self.num_envs,
+            self.effort_lower,
+            self.effort_upper,
+            self.kp,
+            self.kd,
+            lambda *_: np.empty((0, 0)),
+        )
+        for name in ("joint_names", "actuator_names", "kp", "kd"):
+            object.__setattr__(self, name, getattr(validated, name))
+        width = len(self.joint_names)
+        for name in ("effort_lower", "effort_upper", "position_lower", "position_upper"):
+            value = tuple(float(x) for x in getattr(self, name))
+            if len(value) != width or not np.isfinite(value).all():
+                raise ValueError(f"servo {name} must be finite with one value per joint")
+            object.__setattr__(self, name, value)
+        if any(x <= 0 for x in self.kp):
+            raise ValueError("servo kp must be positive")
+        if any(a >= b for a, b in zip(self.position_lower, self.position_upper, strict=True)):
+            raise ValueError("servo position bounds must have lower < upper")
+        if not callable(self._compute):
+            raise TypeError("servo compute must be callable")
+
+    def compute(
+        self, positions: np.ndarray, limit_callback: ServoEffortLimitFn
+    ) -> PositionServoEffortResult:
+        """Read current state and limit total effort; never change online state/model.
+
+        ``limit_callback(velocities, requested_effort)`` returns finite (N, J)
+        lower/upper bounds within the static effort caps. Both arguments are
+        copies. Virtual controls may exceed position reference bounds because
+        native control/actuator-force limits are deliberately disabled.
+        """
+        shape = (self.num_envs, len(self.joint_names))
+        values = np.asarray(positions)
+        if values.shape != shape or values.dtype.kind not in "fi" or not np.isfinite(values).all():
+            raise ValueError(f"servo positions must be a finite real array with shape {shape}")
+        # Action buffers may store an authored boundary in float32 while MJCF
+        # stores it in float64 (e.g. -0.1). Accept that exact representable
+        # boundary, but not even one additional outward input ULP. Restore the
+        # authored value before computing forces, as native ctrl clipping does.
+        lower = np.asarray(self.position_lower)
+        upper = np.asarray(self.position_upper)
+        check_lower = lower.astype(values.dtype) if values.dtype.kind == "f" else lower
+        check_upper = upper.astype(values.dtype) if values.dtype.kind == "f" else upper
+        if np.any(values < check_lower) or np.any(values > check_upper):
+            raise ValueError("servo positions exceed authored control/joint limits")
+        if not callable(limit_callback):
+            raise TypeError("servo limit_callback must be callable")
+        references = np.clip(values.astype(np.float64, copy=True), lower, upper)
+        result = self._compute(references, limit_callback)
+        for name in (
+            "control",
+            "requested_effort",
+            "applied_effort",
+            "gravity_compensation",
+            "velocities",
+        ):
+            value = np.asarray(getattr(result, name))
+            if value.shape != shape or value.dtype.kind not in "fi" or not np.isfinite(value).all():
+                raise ValueError(f"servo result {name} must be finite with shape {shape}")
+        if np.any(result.applied_effort < self.effort_lower) or np.any(
+            result.applied_effort > self.effort_upper
+        ):
+            raise ValueError("servo result exceeds static total effort limits")
+        return result
 
 
 @dataclass(frozen=True)
@@ -1215,6 +1331,16 @@ class SimBackend(abc.ABC):
         Unsupported transmissions/model modes fail closed.
         """
         raise NotImplementedError(f"{type(self).__name__} has no tracking control")
+
+    def bind_position_servo_effort_control(
+        self, joint_names: Sequence[str], actuator_names: Sequence[str]
+    ) -> PositionServoEffortView:
+        """Bind native position PD plus actuator-routed gravity and total-effort limits.
+
+        Unsupported adapters and nonstatic model modes fail closed. No mass,
+        Coriolis or desired-acceleration compensation is introduced.
+        """
+        raise NotImplementedError(f"{type(self).__name__} has no position servo effort control")
 
     def _reject_wrench_write_inside_pre_step_control(self, operation: str) -> None:
         """Fail closed on staging writes made from inside a substep callback."""

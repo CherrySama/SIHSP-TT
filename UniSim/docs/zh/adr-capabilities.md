@@ -4,6 +4,10 @@
 
 ## 背景与决策
 
+### 原生伺服包络边界
+
+可选的原生位置伺服总力矩 view 将引擎元数据、scratch 重力计算和虚拟控制转换保留在 adapter 内。任务拥有纯速度/请求力矩到限幅界的回调；UniSim 拥有数组验证和原生伺服实现。该增量研究能力不扩展逆动力学跟踪、电机标定或硬件安全声明。不支持的元数据与模型随机化均 fail closed，细节见[跟踪与观察器契约](tracking-observers.md#原生位置伺服总力矩包络)。
+
 Adapter 安装、支持语义、验证状态和实际采用设置是不同层面。后端可导入不代表语义特性已支持；语义特性已支持也不等于某个后端实例采用了调用方期望的配置。
 
 `CapabilityReport` 包含 `CapabilityScope` 和不可变 `CapabilityDeclaration` 记录。每项声明包含点分 feature key、`SupportLevel`（`exact`、`approximate`、`unsupported`、`unknown`）、原因、可选 `CapabilityCondition` 条件和独立 `CapabilityEvidence`。`get_adapter_capabilities(name, profile="default")` 读取源码声明，不导入或发现 SDK。缺失特性和不满足条件的查询返回 unknown。`SimBackend.get_capabilities()` 从既有权威 API 聚合 DR/play/fixed-variant 声明，不维护另一份注册表。

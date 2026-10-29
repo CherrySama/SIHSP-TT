@@ -1,0 +1,17 @@
+# @package _global_
+# Optional encoder-only FK features; original 49/74 profile remains unchanged.
+defaults:
+  - /task/panthera_pace/forehand_short_targets
+  - _self_
+
+env:
+  observe_paddle_kinematics: true
+  observations:
+    actor:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_actor_with_paddle_kinematics
+    critic:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_critic_with_paddle_kinematics

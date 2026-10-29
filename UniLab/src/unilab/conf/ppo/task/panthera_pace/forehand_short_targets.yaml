@@ -1,0 +1,16 @@
+# @package _global_
+# Optional controller-memory observation; original profile/checkpoints stay 43/68.
+defaults:
+  - /task/panthera_pace/forehand_short
+  - _self_
+
+env:
+  observations:
+    actor:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_actor_with_arm_targets
+    critic:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_critic_with_arm_targets

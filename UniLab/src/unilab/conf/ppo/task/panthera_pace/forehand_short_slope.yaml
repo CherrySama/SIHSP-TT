@@ -1,0 +1,16 @@
+# @package _global_
+# Optional slope of the same five noisy position measurements; 64/89 fields.
+defaults:
+  - /task/panthera_pace/forehand_short_kinematics
+  - _self_
+
+env:
+  observations:
+    actor:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_actor_with_ball_slope
+    critic:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_critic_with_ball_slope

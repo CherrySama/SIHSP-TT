@@ -33,6 +33,7 @@ WARNING_LIST: list[str] = [
 ]
 
 DENYLIST: list[str] = [
+    "env.motor_effort_profile",
     "algo.obs_groups",
     "env.control_config.action_scale",
     "env.observations",

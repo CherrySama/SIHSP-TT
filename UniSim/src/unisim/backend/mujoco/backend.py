@@ -79,6 +79,7 @@ from ..base import (
     CameraCfg,
     DebugOverlayGetter,
     PhysicsStateLayout,
+    PositionServoEffortView,
     PostStepObserverFn,
     SimBackend,
     TrackingControlView,
@@ -87,6 +88,7 @@ from ..base import (
 from ..body_state import copy_selected_body_state
 from ..reset_impact import bind_reset_impacts
 from .playback import run_mujoco_playback
+from .servo_effort import bind_position_servo_effort_control
 from .state_commit import MocapWrite, ModelWrite, StateCommitPlan, selected_rows, state_values
 from .tracking import bind_tracking_control, evaluate_body_poses
 
@@ -2569,6 +2571,12 @@ class MuJoCoBackend(SimBackend):
     ) -> TrackingControlView:
         self._require_entity_healthy()
         return bind_tracking_control(self, joint_names, actuator_names)
+
+    def bind_position_servo_effort_control(
+        self, joint_names: Sequence[str], actuator_names: Sequence[str]
+    ) -> PositionServoEffortView:
+        self._require_entity_healthy()
+        return bind_position_servo_effort_control(self, joint_names, actuator_names)
 
     def _step_native(self, ctrl: np.ndarray, nsteps: int = 1) -> dict | None:
         """Step all envs with a constant control (zero-order hold).

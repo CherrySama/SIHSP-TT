@@ -1,0 +1,109 @@
+<mujoco model="Panthera TN24 partial return research">
+  <include file="panthera_tn24.xml" />
+  <option timestep="0.00025" integrator="implicitfast" gravity="0 0 -9.81" />
+  <statistic center="0 0 0.7" extent="2.4" />
+  <visual>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.25 0.25 0.25" specular="0.4 0.4 0.4" />
+    <global azimuth="135" elevation="-25" />
+  </visual>
+  <asset>
+    <texture name="skybox" type="skybox" builtin="gradient" rgb1="0.35 0.45 0.60" rgb2="0.05 0.07 0.10" width="512" height="3072" />
+    <texture name="ground_texture" type="2d" builtin="checker" rgb1="0.30 0.30 0.32" rgb2="0.22 0.22 0.24" width="512" height="512" />
+    <material name="ground_material" texture="ground_texture" texuniform="true" texrepeat="4 4" />
+    <material name="table_material" rgba="0.08 0.18 0.65 1" specular="0.25" shininess="0.35" />
+    <material name="line_material" rgba="0.95 0.95 0.95 1" />
+    <material name="frame_material" rgba="0.16 0.17 0.19 1" metallic="0.4" />
+    <material name="net_material" rgba="0.12 0.12 0.14 0.65" />
+  </asset>
+  <worldbody>
+    <light pos="0 -1 4" dir="0 0 -1" directional="true" diffuse="0.8 0.8 0.8" />
+    <geom name="floor" type="plane" size="5 5 0.05" material="ground_material" />
+    <body name="table">
+      <geom name="table_top" type="box" pos="0 0 0.735" size="1.37 0.7625 0.025" material="table_material" friction="0.35 0.005 0.0001" />
+      <geom name="center_line" type="box" pos="0 0 0.761" size="1.37 0.01 0.001" material="line_material" contype="0" conaffinity="0" />
+      <geom name="edge_line_pos_y" type="box" pos="0 0.7525 0.761" size="1.37 0.01 0.001" material="line_material" contype="0" conaffinity="0" />
+      <geom name="edge_line_neg_y" type="box" pos="0 -0.7525 0.761" size="1.37 0.01 0.001" material="line_material" contype="0" conaffinity="0" />
+      <geom name="edge_line_pos_x" type="box" pos="1.36 0 0.761" size="0.01 0.7425 0.001" material="line_material" contype="0" conaffinity="0" />
+      <geom name="edge_line_neg_x" type="box" pos="-1.36 0 0.761" size="0.01 0.7425 0.001" material="line_material" contype="0" conaffinity="0" />
+      <geom name="table_leg_1" type="box" pos="1.05 0.58 0.355" size="0.04 0.04 0.355" material="frame_material" />
+      <geom name="table_leg_2" type="box" pos="1.05 -0.58 0.355" size="0.04 0.04 0.355" material="frame_material" />
+      <geom name="table_leg_3" type="box" pos="-1.05 0.58 0.355" size="0.04 0.04 0.355" material="frame_material" />
+      <geom name="table_leg_4" type="box" pos="-1.05 -0.58 0.355" size="0.04 0.04 0.355" material="frame_material" />
+    </body>
+    <body name="net">
+      <geom name="net_mesh" type="box" pos="0 0 0.83625" size="0.006 0.79 0.07625" material="net_material" />
+      <geom name="net_post_pos" type="cylinder" pos="0 0.79 0.83625" size="0.012 0.095" material="frame_material" />
+      <geom name="net_post_neg" type="cylinder" pos="0 -0.79 0.83625" size="0.012 0.095" material="frame_material" />
+    </body>
+    <geom name="rail_beam" type="box" pos="-1.53 0 0.64" size="0.07 0.90 0.045" material="frame_material" />
+    <geom name="rail_support_pos" type="box" pos="-1.53 0.76 0.31" size="0.08 0.06 0.31" material="frame_material" />
+    <geom name="rail_support_neg" type="box" pos="-1.53 -0.76 0.31" size="0.08 0.06 0.31" material="frame_material" />
+    <body name="ball" pos="0.75 0 0.95">
+      <freejoint name="ball_free" />
+      <geom name="ball_geom" type="sphere" size="0.02" mass="0.0027" rgba="1 0.55 0.08 1" friction="0.20 0.005 0.0001" solref="0.01 1" />
+    </body>
+  </worldbody>
+  <contact>
+    <pair name="ball_table_contact" geom1="ball_geom" geom2="table_top" condim="3" friction="0.20 0.20 0.005 0.0001 0.0001" solref="-400000 -26.8988" solimp="0.9999 0.9999 0.001 0.5 2" />
+  </contact>
+  <actuator>
+    <motor name="rail_force" joint="rail_joint" gear="1" ctrllimited="true" ctrlrange="-100 100" forcelimited="true" forcerange="-100 100" />
+  </actuator>
+  <sensor>
+    <jointactuatorfrc name="pace_effort_rail_joint" joint="rail_joint" />
+    <jointactuatorfrc name="pace_effort_joint1" joint="joint1" />
+    <jointactuatorfrc name="pace_effort_joint2" joint="joint2" />
+    <jointactuatorfrc name="pace_effort_joint3" joint="joint3" />
+    <jointactuatorfrc name="pace_effort_joint4" joint="joint4" />
+    <jointactuatorfrc name="pace_effort_joint5" joint="joint5" />
+    <jointactuatorfrc name="pace_effort_joint6" joint="joint6" />
+    <contact name="pace_total_rail_carriage" body1="rail_carriage" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_rail_carriage" body1="rail_carriage" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_base_link" body1="base_link" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_base_link" body1="base_link" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_link1" body1="link1" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_link1" body1="link1" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_link2" body1="link2" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_link2" body1="link2" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_link3" body1="link3" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_link3" body1="link3" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_link4" body1="link4" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_link4" body1="link4" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_link5" body1="link5" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_link5" body1="link5" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_link6" body1="link6" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_link6" body1="link6" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_total_paddle_frame" body1="paddle_frame" data="force" num="1" reduce="netforce" />
+    <contact name="pace_ball_paddle_frame" body1="paddle_frame" body2="ball" data="force" num="1" reduce="netforce" />
+    <contact name="pace_guide" body1="rail_carriage" geom2="rail_beam" data="force" num="1" reduce="netforce" />
+    <contact name="return_table" geom1="ball_geom" geom2="table_top" data="found" num="1" reduce="mindist" />
+    <contact name="return_table_patch" geom1="ball_geom" geom2="table_top" data="found pos normal" num="4" reduce="mindist" />
+    <contact name="return_net" geom1="ball_geom" geom2="net_mesh" data="found" num="1" reduce="mindist" />
+    <contact name="return_floor" geom1="ball_geom" geom2="floor" data="found" num="1" reduce="mindist" />
+    <contact name="return_handle" geom1="ball_geom" geom2="paddle_handle_collision" data="found" num="1" reduce="mindist" />
+    <contact name="return_post_pos" geom1="ball_geom" geom2="net_post_pos" data="found" num="1" reduce="mindist" />
+    <contact name="return_post_neg" geom1="ball_geom" geom2="net_post_neg" data="found" num="1" reduce="mindist" />
+    <contact name="return_paddle" geom1="ball_geom" geom2="paddle_contact" data="found normal" num="4" reduce="mindist" />
+    <contact name="return_robot_rail_carriage" geom1="ball_geom" body2="rail_carriage" data="found" num="1" reduce="mindist" />
+    <contact name="return_robot_base_link" geom1="ball_geom" body2="base_link" data="found" num="1" reduce="mindist" />
+    <contact name="return_robot_link1" geom1="ball_geom" body2="link1" data="found" num="1" reduce="mindist" />
+    <contact name="return_robot_link2" geom1="ball_geom" body2="link2" data="found" num="1" reduce="mindist" />
+    <contact name="return_robot_link3" geom1="ball_geom" body2="link3" data="found" num="1" reduce="mindist" />
+    <contact name="return_robot_link4" geom1="ball_geom" body2="link4" data="found" num="1" reduce="mindist" />
+    <contact name="return_robot_link5" geom1="ball_geom" body2="link5" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_table_leg_1" geom1="ball_geom" geom2="table_leg_1" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_table_leg_2" geom1="ball_geom" geom2="table_leg_2" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_table_leg_3" geom1="ball_geom" geom2="table_leg_3" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_table_leg_4" geom1="ball_geom" geom2="table_leg_4" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_rail_beam" geom1="ball_geom" geom2="rail_beam" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_rail_support_pos" geom1="ball_geom" geom2="rail_support_pos" data="found" num="1" reduce="mindist" />
+    <contact name="return_obstacle_rail_support_neg" geom1="ball_geom" geom2="rail_support_neg" data="found" num="1" reduce="mindist" />
+  </sensor>
+  <keyframe>
+    <key name="home" qpos="0.0             0.0 0.3 0.3 0.0 0.0 1.5             0.75 0 0.95 1 0 0 0" ctrl="0.0 0.3 0.3 0.0 0.0 1.5 0.0" />
+    <key name="central_forehand" qpos="-0.288262 1.5708 0.3 0.3 0 0 1.3             0.75 0 0.95 1 0 0 0" ctrl="1.5708 0.3 0.3 0 0 1.3 0" />
+  </keyframe>
+  <contact>
+    <pair name="literature_ball_paddle" geom1="ball_geom" geom2="paddle_contact" condim="3" friction="0.35 0.35 0.005 0.0001 0.0001" solref="0.007 0.0726933406603881" solimp="0.9 0.95 0.001 0.5 2" />
+  </contact>
+</mujoco>

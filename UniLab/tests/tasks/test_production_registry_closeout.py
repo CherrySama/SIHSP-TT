@@ -38,6 +38,8 @@ CANONICAL_MANAGER_RUNTIME_FACTORIES = (
     # Approved wrapper: cold-path untracked X2 mesh resolution before
     # delegating to the generic factory.
     ("unilab.tasks.motion_tracking.x2", "make_x2_wall_flip_env"),
+    # Seven-axis return task subclass; retains the canonical manager lifecycle.
+    ("unilab.tasks.manipulation.table_tennis.pace_training", "make_pace_return_env"),
 )
 
 _SNAPSHOT_CODE = textwrap.dedent(

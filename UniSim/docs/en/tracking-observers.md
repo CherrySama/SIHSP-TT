@@ -2,6 +2,14 @@
 
 [中文](../zh/tracking-observers.md)
 
+## Native position-servo total-effort envelope
+
+`bind_position_servo_effort_control(joint_names, actuator_names)` is separate from inverse-dynamics tracking. Its `PositionServoEffortView` exposes ordered names, `num_envs`, `kp`, `kd`, static total-effort `lower`/`upper` (also `effort_lower`/`effort_upper`), and allowed reference `position_lower`/`position_upper`. `compute(positions, limit_callback)` returns `PositionServoEffortResult` with `control`, `requested_effort`, `applied_effort`, `gravity_compensation` and `velocities`, each finite `(num_envs, njoint)`.
+
+MuJoCo copies each environment's current q/v into private scratch data and forwards that scratch on every compute call. It computes `PD = clip(kp * (target - q) - kd * v, static_lower, static_upper)`, then `requested = PD + G`, where `G` is native body gravity compensation. The task's pure `limit_callback(v, requested)` receives copies and returns finite, nondegenerate lower/upper arrays within the static caps; zero need not be inside the interval. `applied = clip(requested, lower, upper)` is converted to `control = q + (applied - G + kd * v) / kp`. Native position PD plus actuator-routed gravity therefore delivers that total effort, subject to ordinary solver behavior. No mass matrix, Coriolis, desired acceleration, or inverse-dynamics compensation is added. Compute changes neither online state nor model; callers invoke it before every physical substep to refresh the envelope.
+
+The optional MuJoCo capability requires scalar joints with a single direct unit-gear linear positive-gain position servo, no activation dynamics, `actuatorgravcomp=true`, disabled native actuator control/force clamps, and enabled static joint total-force caps. Reference positions must lie inside retained authored `ctrlrange` intersected with joint limits; virtual controls can exceed that reference range. Fixed variants and model-field randomization fail closed at bind and after binding. Unsupported adapters inherit `NotImplementedError`. Task-specific torque-speed curves and evidence remain outside UniSim. See the [capability decision](adr-capabilities.md#native-servo-envelope-boundary).
+
 `SimBackend.set_post_step_observer(fn)` registers a callback receiving the public backend after **every completed physical substep**, including the final substep of `step(ctrl, nsteps)`. `None` removes it. Reset/forward operations do not notify observers. Unsupported adapters reject nonempty registration with `NotImplementedError`; MuJoCo implements the contract.
 
 Observers should only read public state and bound sensor views. They must not reset, step, apply forces, or replace the observer. MuJoCo rejects recursive stepping. Callback exceptions propagate after retaining completed physics and clearing staged/dynamic wrenches; notification never rolls back physics.

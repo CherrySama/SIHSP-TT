@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional native `bind_position_servo_effort_control`: MuJoCo retains position PD, adds actuator-routed gravity, and applies task-provided total-effort bounds through virtual position controls. This is not inverse-dynamics tracking; randomized/variant models and incompatible actuator metadata fail closed.
+
 - Add the backend-neutral `set_post_step_observer` contract and MuJoCo implementation: observe every completed physics substep, including transient solved contact sensors and the final substep, while retaining pre-step control and interval-wrench semantics. Unsupported adapters reject observer registration.
 - Add cold `evaluate_body_poses` and cached `bind_tracking_control`/`TrackingControlView` APIs. MuJoCo supports scalar hinge/slide joints with direct unit-gear motors or linear position servos, mass/bias/passive compensation, velocity feed-forward, and authored control/force limits. Engine handles remain adapter-owned; fixed variants and model-field randomization fail closed for these queries.
 - Tracking motors cancel the coupled acceleration residual from position-servo feedback using a multi-motor inverse-mass response solve, retaining servo feedback and physical force/control limits. This matches an independent 0 N / 1 N physical response probe when unconstrained and unsaturated, without additional forward solves.

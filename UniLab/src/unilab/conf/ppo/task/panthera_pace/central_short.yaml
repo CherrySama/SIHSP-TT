@@ -1,0 +1,18 @@
+# @package _global_
+# Feed-only curriculum control. This does not establish a feasible stroke pose.
+defaults:
+  - /task/panthera_pace/mujoco
+  - _self_
+
+env:
+  events:
+    launch:
+      params:
+        launcher_cfg:
+          _target_: unilab.tasks.manipulation.table_tennis.ball_launcher.DirectFeedLauncherCfg
+          launch_x: 1.35
+          launch_z: 1.03
+          lateral_range: [0.0, 0.0]
+          speed_range: [5.45, 5.45]
+          lateral_speed_range: [0.0, 0.0]
+          vertical_speed_range: [1.7, 1.7]

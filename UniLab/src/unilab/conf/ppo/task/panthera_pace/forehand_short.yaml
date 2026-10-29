@@ -1,0 +1,23 @@
+# @package _global_
+# Simulation research only: unvalidated velocity allowance and normal-contact proxy.
+defaults:
+  - /task/panthera_pace/central_short
+  - _self_
+
+env:
+  scene:
+    model_file: src/unilab/assets/robots/panthera/pace_forehand_scene.xml
+    default_keyframe_name: central_forehand
+  actions:
+    rail:
+      nominal: -0.288262
+    arm:
+      # Match keyframe precision preserved by the scene materializer.
+      nominal: [1.5708, 0.3, 0.3, 0.0, 0.0, 1.3]
+      max_target_velocity: 4.0
+      allow_unvalidated_velocity: true
+  terminations:
+    joint_speed:
+      params:
+        speed_limit: 4.0
+        tolerance: 0.8

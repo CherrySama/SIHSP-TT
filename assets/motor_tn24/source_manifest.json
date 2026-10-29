@@ -1,0 +1,82 @@
+{
+  "actual_supply_voltage_V": 24,
+  "supply_voltage_evidence": "direct user confirmation, all six joints 24V",
+  "joint_mapping_evidence": "direct user reply",
+  "parameters": "manual transcription of supplied image tables; plotted curves not yet digitized",
+  "models": {
+    "5036-C": {
+      "file": "5036-02-CNE.png",
+      "model": "HTDW-5036-02-CNE",
+      "joints": [
+        1
+      ],
+      "rated_torque_Nm": 6,
+      "stall_torque_Nm": 21,
+      "rated_speed_rpm": 50,
+      "no_load_speed_rpm": 75,
+      "gear_ratio": 36,
+      "rated_current_A": 2,
+      "peak_current_A": 10,
+      "source_absolute_path": "/Users/mikeho/Desktop/panthera\u8d44\u6599/\u7535\u673aTN\u66f2\u7ebf/5036-02-CNE.png",
+      "source_sha256": "5870bae30d85e816457dabeebf6da9abff2f00af5b4716fb58b5e9fc8e9699e8"
+    },
+    "5036-D": {
+      "file": "5036-02-DNE.png",
+      "model": "HTDW-5036-02-DNE",
+      "joints": [
+        4
+      ],
+      "rated_torque_Nm": 6,
+      "stall_torque_Nm": 21,
+      "rated_speed_rpm": 50,
+      "no_load_speed_rpm": 75,
+      "gear_ratio": 36,
+      "rated_current_A": 2,
+      "peak_current_A": 10,
+      "source_absolute_path": "/Users/mikeho/Desktop/panthera\u8d44\u6599/\u7535\u673aTN\u66f2\u7ebf/5036-02-DNE.png",
+      "source_sha256": "b74790e5804ca3a59a93908358170b59997d1040f50e1030344fe370c1cc5145"
+    },
+    "6036-D": {
+      "file": "6036-02-DNE.png",
+      "model": "HTDW-6036-02-DNE",
+      "joints": [
+        2,
+        3
+      ],
+      "rated_torque_Nm": 10,
+      "stall_torque_Nm": 45,
+      "rated_speed_rpm": 60,
+      "no_load_speed_rpm": 78,
+      "gear_ratio": 36,
+      "rated_current_A": 3,
+      "peak_current_A": 15,
+      "source_absolute_path": "/Users/mikeho/Desktop/panthera\u8d44\u6599/\u7535\u673aTN\u66f2\u7ebf/6036-02-DNE.png",
+      "source_sha256": "b603bf842667d933628e6a4ecf9b11210babf61185ac04554fb5e70bda89fa70"
+    },
+    "4438": {
+      "file": "4438-30-NE.png",
+      "model": "HTDW-4438-30-NE-JC",
+      "joints": [
+        5,
+        6
+      ],
+      "rated_torque_Nm": 2,
+      "stall_torque_Nm": 10,
+      "rated_speed_rpm": 40,
+      "no_load_speed_rpm": 160,
+      "gear_ratio": 30,
+      "rated_current_A": 0.7,
+      "peak_current_A": 10,
+      "source_absolute_path": "/Users/mikeho/Desktop/panthera\u8d44\u6599/\u7535\u673aTN\u66f2\u7ebf/4438-30-NE.png",
+      "source_sha256": "8b0a356608b604a9fdea3a3f4a4f440ce4ba3513121c5f10b948bb7ba24f5457"
+    }
+  },
+  "unknowns": [
+    "plotted curve test voltage not separately labelled",
+    "6036 plotted torque coverage ends near30Nm, table stall45Nm; do not extrapolate automatically",
+    "braking/regeneration quadrant",
+    "peak torque duration and thermal limits",
+    "current limit and torque-constant conventions"
+  ],
+  "runtime_unchanged": true
+}

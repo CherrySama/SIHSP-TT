@@ -4,6 +4,10 @@
 
 ## Context and decision
 
+### Native servo envelope boundary
+
+An optional bound native-position-servo effort view keeps engine metadata, scratch gravity evaluation and virtual-control conversion inside the adapter. The task owns a pure speed/request-to-effort-bounds callback; UniSim owns array validation and native servo realization. This additive research capability does not extend inverse-dynamics tracking, motor-model calibration or hardware safety claims. Unsupported metadata and model randomization fail closed. Its narrow behavior is specified in [tracking and observer contracts](tracking-observers.md#native-position-servo-total-effort-envelope).
+
 Adapter installation, supported semantics, verification and actual adopted settings are separate concerns. A backend being importable does not prove that a semantic feature is supported, and a supported feature does not determine the effective settings of a constructed backend.
 
 `CapabilityReport` holds a `CapabilityScope` and immutable `CapabilityDeclaration` records. Each declaration has a dotted feature key, `SupportLevel` (`exact`, `approximate`, `unsupported`, `unknown`), a reason, optional `CapabilityCondition` constraints and independent `CapabilityEvidence`. `get_adapter_capabilities(name, profile="default")` reads source declarations without importing or discovering SDKs. Missing features and unsatisfied conditions return unknown. `SimBackend.get_capabilities()` adds existing DR/play/fixed-variant declarations from their authoritative APIs instead of maintaining another registry.

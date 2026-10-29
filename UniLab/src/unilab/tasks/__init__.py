@@ -11,6 +11,7 @@ __unilab_registry_modules__ = (
     "unilab.tasks.manipulation.allegro_inhand",
     "unilab.tasks.manipulation.stewart",
     "unilab.tasks.manipulation.fr3",
+    "unilab.tasks.manipulation.table_tennis.pace_training",
     "unilab.tasks.motion_tracking.g1",
     "unilab.tasks.motion_tracking.x2",
 )

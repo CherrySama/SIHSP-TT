@@ -1,0 +1,47 @@
+# @package _global_
+defaults:
+  - /task/panthera_pace/base
+  - _self_
+
+training:
+  task_name: PantheraPaceReturn
+  sim_backend: mujoco
+  device: cpu
+  init_at_random_ep_len: false
+  play_env_num: 1
+
+algo:
+  seed: 7
+  num_envs: 16
+  num_steps_per_env: 24
+  max_iterations: 100
+  obs_groups:
+    actor: [policy]
+    critic: [critic]
+  actor:
+    hidden_dims: [512, 512, 128]
+    activation: elu
+    obs_normalization: false
+    distribution_cfg:
+      init_std: 1.0
+      std_type: scalar
+  critic:
+    hidden_dims: [512, 512, 128]
+    activation: elu
+    obs_normalization: false
+  algorithm:
+    value_loss_coef: 1.0
+    use_clipped_value_loss: true
+    clip_param: 0.2
+    entropy_coef: 0.006
+    num_learning_epochs: 5
+    num_mini_batches: 4
+    learning_rate: 0.001
+    schedule: adaptive
+    gamma: 0.95
+    lam: 0.95
+    desired_kl: 0.01
+    max_grad_norm: 1.0
+
+play_profile:
+  enabled: false

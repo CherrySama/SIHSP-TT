@@ -1,0 +1,15 @@
+<mujoco model="Panthera literature-contact forehand research course">
+  <include file="pace_scene.xml"/>
+  <!-- Racket01 normal-COR proxy, not a complete real-racket calibration. -->
+  <contact>
+    <pair name="literature_ball_paddle" geom1="ball_geom" geom2="paddle_contact"
+      condim="3" friction="0.35 0.35 0.005 0.0001 0.0001"
+      solref="0.007 0.0726933406603881" solimp="0.9 0.95 0.001 0.5 2"/>
+  </contact>
+  <keyframe>
+    <key name="central_forehand"
+      qpos="-0.288262 1.5708 0.3 0.3 0 0 1.3
+            0.75 0 0.95 1 0 0 0"
+      ctrl="1.5708 0.3 0.3 0 0 1.3 0"/>
+  </keyframe>
+</mujoco>

@@ -1,0 +1,153 @@
+# @package _global_
+# Seven-axis single legal return. The frozen apex MLP is an Actor hint;
+# physical reference/flight forecasts are privileged training information.
+env:
+  scene:
+    model_file: src/unilab/assets/robots/panthera/pace_scene.xml
+    default_keyframe_name: home
+    entities:
+      robot:
+        root_body_name: rail_carriage
+        joint_names: [rail_joint, joint1, joint2, joint3, joint4, joint5, joint6]
+        body_names: [rail_carriage, link6, paddle_frame]
+        actuator_names: [rail_force, joint1_position, joint2_position, joint3_position, joint4_position, joint5_position, joint6_position]
+      ball:
+        root_body_name: ball
+        body_names: [ball]
+  sim_dt: 0.00025
+  ctrl_dt: 0.02
+  max_episode_seconds: 2.0
+  seed: ${algo.seed}
+  auto_reset: true
+  is_finite_horizon: true
+  scale_rewards_by_dt: true
+  observation_noise_std: 0.005
+  paddle_release_debounce_s: 0.0
+  paddle_face_alignment: 0.9
+  # Null selects the local frozen final_baseline checkpoint; weights stay untracked.
+  predictor_checkpoint: null
+  reference_horizon: 1.8
+  flight_horizon: 2.0
+  contact_quality_width: 0.05
+  observations:
+    actor:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_actor
+    critic:
+      terms:
+        state:
+          func: unilab.tasks.manipulation.table_tennis.pace_env.pace_critic
+  policy_observation_group: actor
+  critic_observation_group: critic
+  actions:
+    rail:
+      _target_: unilab.tasks.manipulation.table_tennis.pace_actions.PaceRailPositionActionCfg
+      entity_name: robot
+      nominal: 0.0
+      scale: 0.75
+      kp: 200.0
+      kd: 40.0
+      force_limit: 100.0
+    arm:
+      _target_: unilab.tasks.manipulation.table_tennis.pace_actions.PaceArmPositionActionCfg
+      entity_name: robot
+      nominal: [0.0, 0.3, 0.3, 0.0, 0.0, 1.5]
+      scale: 0.5
+      max_target_velocity: 1.0
+  events:
+    scene:
+      func: unilab.envs.mdp.reset_scene_to_default
+      mode: reset
+    launch:
+      # Loads the shared feeds/pace_short.yaml once when the term is constructed.
+      func: unilab.tasks.manipulation.table_tennis.pace_training.PaceBallLauncher
+      mode: reset
+  terminations:
+    return_done:
+      func: unilab.tasks.manipulation.table_tennis.pace_env.return_done
+    joint_speed:
+      func: unilab.tasks.manipulation.table_tennis.manager_terms.PantheraJointSpeedLimit
+      params:
+        entity_name: robot
+        joint_names: [joint1, joint2, joint3, joint4, joint5, joint6]
+        speed_limit: 1.0
+        tolerance: 0.2
+        duration_seconds: 0.02
+    robot_safety:
+      func: unilab.tasks.manipulation.table_tennis.pace_training.robot_safety_failure
+    deadline:
+      func: unilab.envs.mdp.time_out
+      time_out: true
+
+# Rate rewards are integrated over dt. Event terms return budget/dt, with
+# budgets matching PACE's weight*0.02 at its original 50 Hz control rate.
+reward:
+  reaching_paddle:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.reaching_paddle
+    weight: 2.0
+    params:
+      std: 0.5
+      tolerance: 0.15
+  reaching_rail:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.reaching_rail
+    weight: 5.0
+    params:
+      std: 0.5
+      tolerance: 0.05
+  rail_velocity:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.rail_velocity
+    weight: 5.0
+    params:
+      std: 1.2
+      tolerance: 0.1
+      gain: 4.0
+      speed_cap: 1.0
+  paddle_hit:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.paddle_contact_quality
+    weight: 1.0
+    params:
+      budget: 3.0
+  predicted_landing:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.predicted_landing
+    weight: 1.0
+    params:
+      budget: 1.2
+      offset: 3.0
+      target: [1.15, 0.0]
+  predicted_net:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.predicted_net
+    weight: 1.0
+    params:
+      budget: 2.0
+      target_z: 1.11
+      height_scale: 0.4
+  success:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.event_budget
+    weight: 1.0
+    params:
+      event: success
+      budget: 2.0
+  action_smoothness:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.action_smoothness
+    weight: -0.025
+  mechanical_power:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.mechanical_power
+    weight: -0.0015
+  joint_acceleration:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.joint_acceleration
+    weight: -0.00000003125
+  joint_limit_excess:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.joint_limit_excess
+    weight: -2.0
+  undesired_contacts:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.undesired_contacts
+    weight: -80.0
+  arm_posture:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.arm_posture
+    weight: -0.05
+  safety_failure:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.safety_failure
+    weight: -1.0
+    params:
+      budget: 20.0
