@@ -41,6 +41,7 @@ from unilab.tasks.manipulation.table_tennis.pace_observations import (
     build_pace_observations,
     history_linear_slope,
 )
+from unilab.tasks.manipulation.table_tennis.pace_phase import ObservedReturnPhase
 from unilab.tasks.manipulation.table_tennis.return_events import ReturnEpisodeTracker, ReturnEvent
 
 if TYPE_CHECKING:
@@ -233,6 +234,8 @@ def build_pace_interface_cfg(
 class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
     """Task-local composition of existing public physics callback capabilities."""
 
+    observed_phase_type = ObservedReturnPhase
+
     def __init__(
         self, cfg: PaceInterfaceEnvCfg, backend: SimBackend, num_envs: int, predictor: BallApexMLP
     ):
@@ -260,6 +263,7 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         self._paddle_contacts = self.scene.bind_sensor_data(["return_paddle"])
         self._table_contacts = self.scene.bind_sensor_data(["return_table_patch"])
         self.physics_substeps = np.zeros(self.num_envs, dtype=np.int64)
+        self.observed_return_phase = self.observed_phase_type(self.num_envs)
         self._tracking_active = np.zeros(self.num_envs, dtype=np.bool_)
         self.return_trackers = [self._new_tracker() for _ in range(self.num_envs)]
         self.step_return_events: list[list[ReturnEvent]] = [[] for _ in range(self.num_envs)]
@@ -350,6 +354,11 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
                         else table_normal.tolist(),
                         "paddle_normal": normal[index].tolist(),
                         "paddle_alignment": alignment[index, found].tolist(),
+                        "robot_contact_bodies": [
+                            body
+                            for column, body in enumerate(_ROBOT_BODIES)
+                            if contacts[index, len(_CONTACT_LABELS) + column] > 0
+                        ],
                     }
                 )
             self._previous_contacts[index] = labels.copy()
@@ -402,6 +411,9 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             self.scene["ball"].data.root_link_pos_w,
             self.physics_substeps * self.physics_dt,
         )
+        self.observed_return_phase.observe(
+            self.sensor.snapshot(self.physics_substeps * self.physics_dt)
+        )
         state = super().update_state(state)
         state.info["return"] = {
             "success": np.asarray([t.success for t in self.return_trackers]),
@@ -423,6 +435,7 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             self.sensor.reseed(self._next_sensor_seed, env_ids=ids)
             self._next_sensor_seed = None
         self.sensor.reset(ids)
+        self.observed_return_phase.reset(ids)
         positions = self.scene["ball"].data.root_link_pos_w
         velocities = self.scene["ball"].data.root_link_lin_vel_w
         for index in ids:

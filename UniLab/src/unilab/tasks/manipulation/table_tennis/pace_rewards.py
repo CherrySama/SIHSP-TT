@@ -14,6 +14,31 @@ if TYPE_CHECKING:
     from unilab.tasks.manipulation.table_tennis.pace_training import PaceReturnEnv
 
 
+def lateral_arrival_score(inputs: np.ndarray) -> np.ndarray:
+    """Score observed second-ball alignment in the early interception window."""
+    time_left = inputs[:, 64] * 0.6
+    lateral_error = inputs[:, 65] * 0.5
+    active = (
+        (inputs[:, 68] > 0.5)
+        & (inputs[:, 67] > 0.5)
+        & (time_left >= 0.10)
+        & (time_left <= 0.22)
+        & (np.abs(inputs[:, 65]) < 1.0)
+    )
+    return np.where(active, 1.0 / (1.0 + (lateral_error / 0.075) ** 2), 0.0)
+
+
+def second_ball_lateral_arrival(env: PaceReturnEnv) -> np.ndarray:
+    from unilab.tasks.manipulation.table_tennis.pace_plane_observations import (
+        pace_plane_arrival_actor,
+    )
+
+    before_hit = np.asarray(
+        [tracker.hit_time is None and not tracker.done for tracker in env.return_trackers]
+    )
+    return lateral_arrival_score(pace_plane_arrival_actor(env)) * before_hit
+
+
 def _reaching_mask(env: PaceReturnEnv) -> np.ndarray:
     # Task-local phase adaptation: guide the approach and post-bounce ascent.
     # Descending strikes remain legal; this only disables reaching shaping.

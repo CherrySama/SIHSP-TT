@@ -276,6 +276,7 @@ class PaceReturnEnv(PaceReturnInterfaceEnv):
         self.predicted_net_valid[env_ids] = False
         self._flight_computed[env_ids] = False
         self.reward_contributions[env_ids] = 0
+
         for row, index in enumerate(env_ids):
             self.prediction_reasons[index] = {"incoming": reference.reason[row]}
         if not self._autoreset_reset_active and self.state is not None:
@@ -295,6 +296,9 @@ class PaceReturnEnv(PaceReturnInterfaceEnv):
         )
         force[:, 0] -= self._guide_force_sensor.read()
         robot = self.scene["robot"].data
+        observer = getattr(self, "robot_feedback_observer", None)
+        if observer is not None:
+            observer(robot.joint_pos, robot.joint_vel, force, self._tracking_active)
         self.robot_feedback.observe(
             robot.joint_pos,
             robot.joint_vel,
