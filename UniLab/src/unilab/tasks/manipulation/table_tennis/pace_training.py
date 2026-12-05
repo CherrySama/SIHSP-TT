@@ -59,9 +59,16 @@ class PaceReturnEnvCfg(PaceInterfaceEnvCfg):
     flight_horizon: float = 2.0
     contact_quality_width: float = 0.05
     observe_paddle_kinematics: bool = False
+    ball_limit: int = 1
 
     def validate(self) -> None:
         super().validate()
+        if (
+            isinstance(self.ball_limit, bool)
+            or not isinstance(self.ball_limit, int)
+            or self.ball_limit < 1
+        ):
+            raise ValueError("ball_limit must be a positive integer")
         if self.motor_effort_profile not in (None, TN24_PROFILE):
             raise ValueError("Unsupported motor effort profile")
         if (
@@ -276,7 +283,6 @@ class PaceReturnEnv(PaceReturnInterfaceEnv):
         self.predicted_net_valid[env_ids] = False
         self._flight_computed[env_ids] = False
         self.reward_contributions[env_ids] = 0
-
         for row, index in enumerate(env_ids):
             self.prediction_reasons[index] = {"incoming": reference.reason[row]}
         if not self._autoreset_reset_active and self.state is not None:
@@ -296,9 +302,6 @@ class PaceReturnEnv(PaceReturnInterfaceEnv):
         )
         force[:, 0] -= self._guide_force_sensor.read()
         robot = self.scene["robot"].data
-        observer = getattr(self, "robot_feedback_observer", None)
-        if observer is not None:
-            observer(robot.joint_pos, robot.joint_vel, force, self._tracking_active)
         self.robot_feedback.observe(
             robot.joint_pos,
             robot.joint_vel,
@@ -451,6 +454,10 @@ def make_pace_return_env(
         **env_backend_kwargs(cfg),
     )
     try:
+        if cfg.ball_limit > 1:
+            from unilab.tasks.manipulation.table_tennis.pace_continuity import ContinuousRallyEnv
+
+            return ContinuousRallyEnv(cfg, backend, num_envs, predictor)
         return PaceReturnEnv(cfg, backend, num_envs, predictor)
     except Exception:
         backend.cleanup_scene_assets()

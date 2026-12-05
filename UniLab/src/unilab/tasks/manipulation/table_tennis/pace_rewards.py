@@ -14,31 +14,6 @@ if TYPE_CHECKING:
     from unilab.tasks.manipulation.table_tennis.pace_training import PaceReturnEnv
 
 
-def lateral_arrival_score(inputs: np.ndarray) -> np.ndarray:
-    """Score observed second-ball alignment in the early interception window."""
-    time_left = inputs[:, 64] * 0.6
-    lateral_error = inputs[:, 65] * 0.5
-    active = (
-        (inputs[:, 68] > 0.5)
-        & (inputs[:, 67] > 0.5)
-        & (time_left >= 0.10)
-        & (time_left <= 0.22)
-        & (np.abs(inputs[:, 65]) < 1.0)
-    )
-    return np.where(active, 1.0 / (1.0 + (lateral_error / 0.075) ** 2), 0.0)
-
-
-def second_ball_lateral_arrival(env: PaceReturnEnv) -> np.ndarray:
-    from unilab.tasks.manipulation.table_tennis.pace_plane_observations import (
-        pace_plane_arrival_actor,
-    )
-
-    before_hit = np.asarray(
-        [tracker.hit_time is None and not tracker.done for tracker in env.return_trackers]
-    )
-    return lateral_arrival_score(pace_plane_arrival_actor(env)) * before_hit
-
-
 def _reaching_mask(env: PaceReturnEnv) -> np.ndarray:
     # Task-local phase adaptation: guide the approach and post-bounce ascent.
     # Descending strikes remain legal; this only disables reaching shaping.
@@ -235,3 +210,27 @@ def safety_failure(env: PaceReturnEnv, budget: float = 20.0) -> np.ndarray:
     if not np.isfinite(budget) or budget < 0:
         raise ValueError("Safety failure budget must be finite and non-negative")
     return budget * env.robot_feedback.new_safety_failure / env.step_dt
+
+
+def handle_contact_failure(env: PaceReturnEnv, budget: float = 4.0) -> np.ndarray:
+    """One-shot penalty when a ball terminates by striking the paddle handle."""
+    if not np.isfinite(budget) or budget < 0:
+        raise ValueError("Handle contact budget must be finite and non-negative")
+    pulse = np.asarray(
+        [
+            any(item.kind == "failure" and item.reason == "handle_contact" for item in events)
+            for events in env.step_return_events
+        ],
+        dtype=np.float32,
+    )
+    return budget * pulse / env.step_dt
+
+
+def rally_completion(env: PaceReturnEnv, budget: float = 8.0) -> np.ndarray:
+    """One-shot bonus when an episode completes all configured balls legally."""
+    if not np.isfinite(budget) or budget < 0:
+        raise ValueError("Rally completion budget must be finite and non-negative")
+    completed = getattr(env, "step_rally_completed", None)
+    if completed is None:
+        return np.zeros(env.num_envs, dtype=np.float32)
+    return budget * completed.astype(np.float32) / env.step_dt

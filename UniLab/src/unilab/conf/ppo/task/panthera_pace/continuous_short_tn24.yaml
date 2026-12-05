@@ -1,0 +1,49 @@
+# @package _global_
+# Continuous 10-ball full-width PACE Short rally with 100% legal opponent return.
+# Single unified 64/89 MLP (TN1222 native I/O); robot never resets between balls.
+defaults:
+  - /task/panthera_pace/forehand_short_tn24
+  - _self_
+
+env:
+  ball_limit: 10
+  serve_horizon_s: 2.0
+  max_episode_seconds: 25.0
+  events:
+    launch:
+      func: unilab.tasks.manipulation.table_tennis.pace_continuity.PaceLegalBallLauncher
+      mode: reset
+      params:
+        launcher_cfg: null
+    feed:
+      func: unilab.tasks.manipulation.table_tennis.pace_continuity.feed_clock
+      mode: step
+  terminations:
+    return_done:
+      func: unilab.tasks.manipulation.table_tennis.pace_continuity.rally_done
+
+reward:
+  handle_contact_failure:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.handle_contact_failure
+    weight: -1.0
+    params:
+      budget: 4.0
+  rally_completion:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.rally_completion
+    weight: 1.0
+    params:
+      budget: 8.0
+
+algo:
+  num_envs: 16
+  num_steps_per_env: 96
+  max_iterations: 200
+  save_interval: 25
+  warmstart_reset_optimizer: true
+  actor:
+    distribution_cfg:
+      init_std: 0.3
+      std_type: scalar
+  algorithm:
+    learning_rate: 0.0003
+    gamma: 0.98

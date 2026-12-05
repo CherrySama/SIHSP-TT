@@ -30,6 +30,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--evaluation-config", type=Path)
+    parser.add_argument("--task", type=str)
     parser.add_argument("--readout", choices=("mean", "issued_mean", "sample"), default="mean")
     parser.add_argument("--seeds", type=int, nargs="+", default=[19, 23, 29, 31])
     parser.add_argument("--num-envs", type=int, default=4)
@@ -37,6 +38,8 @@ def main():
     args = parser.parse_args()
     if args.num_envs <= 0 or args.output.exists():
         parser.error("num-envs must be positive and output must be a new file")
+    if args.evaluation_config is not None and args.task is not None:
+        parser.error("Specify at most one of --evaluation-config or --task")
     checkpoint = args.checkpoint.resolve()
     source_payload = json.loads((checkpoint.parent / "run_config.json").read_text())
     if (
@@ -44,8 +47,20 @@ def main():
         or not source_payload["contract_snapshot"]
     ):
         parser.error("Source checkpoint requires a nonempty contract_snapshot")
-    config_path = args.evaluation_config or checkpoint.parent / "run_config.json"
-    config = OmegaConf.create(json.loads(config_path.read_text())["config"])
+    if args.task is not None:
+        from hydra import compose, initialize_config_dir
+
+        with initialize_config_dir(version_base=None, config_dir=str(ROOT / "src/unilab/conf/ppo")):
+            config = compose(config_name="config", overrides=[f"task={args.task}"])
+        config_label = f"task={args.task}"
+        config_sha = hashlib.sha256(
+            OmegaConf.to_yaml(config, resolve=True).encode("utf-8")
+        ).hexdigest()
+    else:
+        config_path = args.evaluation_config or checkpoint.parent / "run_config.json"
+        config = OmegaConf.create(json.loads(config_path.read_text())["config"])
+        config_label = str(config_path)
+        config_sha = hashlib.sha256(config_path.read_bytes()).hexdigest()
     if OmegaConf.select(config, "env.auto_reset", default=True) is not True:
         parser.error("Batched first-episode evaluation requires auto_reset=true")
     if OmegaConf.select(config, "env.events.launch.params.focus_probability", default=0) != 0:
@@ -111,8 +126,20 @@ def main():
                     row["clipped_actions"] += int(np.count_nonzero(abs(raw[i]) > 1))
                     row["events"].extend(dataclasses.asdict(e) for e in diag["events"][i])
                     if done[i]:
-                        row["success"] = bool(diag["success"][i])
-                        row["failure"] = diag["failure_reason"][i]
+                        if env.cfg.ball_limit > 1:
+                            row["ball_limit"] = int(env.cfg.ball_limit)
+                            row["legal_returns"] = int(diag["legal_returns"][i])
+                            row["issued_balls"] = int(diag["issued_balls"][i])
+                            row["success"] = bool(diag["rally_completed"][i])
+                            row["ball_records"] = list(diag["ball_records"][i])
+                        else:
+                            row["success"] = bool(diag["success"][i])
+                        row["failure"] = (
+                            "safety"
+                            if bool(diag["robot_feedback"]["safety_failed"][i])
+                            and env.cfg.ball_limit > 1
+                            else diag["failure_reason"][i]
+                        )
                         row["safety_failure"] = bool(diag["robot_feedback"]["safety_failed"][i])
                         row["rewards"] = dict(
                             zip(
@@ -139,8 +166,8 @@ def main():
     result = {
         "checkpoint": str(checkpoint),
         "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
-        "evaluation_config": str(config_path),
-        "evaluation_config_sha256": hashlib.sha256(config_path.read_bytes()).hexdigest(),
+        "evaluation_config": config_label,
+        "evaluation_config_sha256": config_sha,
         "readout": args.readout,
         "readout_spec": readout_spec,
         "balls": len(records),
@@ -151,8 +178,11 @@ def main():
         "safety_failures": sum(r["safety_failure"] for r in records),
         "failures": dict(Counter(r["failure"] for r in records)),
         "mean_release_velocity": np.mean(velocities, axis=0).tolist() if velocities else None,
-        "records": records,
     }
+    if any("legal_returns" in r for r in records):
+        result["total_legal_returns"] = sum(r["legal_returns"] for r in records)
+        result["mean_legal_returns"] = float(np.mean([r["legal_returns"] for r in records]))
+    result["records"] = records
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x") as output:
         json.dump(result, output, indent=2)

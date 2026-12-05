@@ -1,21 +1,135 @@
-"""Frozen-policy continuous-feed probe; never used by the training registry.
+"""Continuous multi-ball feed environments preserving robot and command state.
 
-Only a newly issued independent ball is reset. Robot state, action targets,
+Only newly issued balls are staged. Robot joint state, action targets,
 previous raw actions, and accumulated safety feedback survive between balls.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict
+from numbers import Real
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
+from unilab.managers import ManagerTermBase, ManagerTermBaseCfg
+from unilab.managers.scene_entity_config import SceneEntityCfg
+from unilab.tasks.manipulation.table_tennis.ball_launcher import (
+    BallLaunch,
+    BallLauncherCfg,
+    DirectFeedLauncherCfg,
+    load_pace_short_feed,
+    resolve_env_ids,
+    sample_ball_launch,
+)
 from unilab.tasks.manipulation.table_tennis.pace_env import PaceReturnInterfaceEnv
-from unilab.tasks.manipulation.table_tennis.pace_training import PaceReturnEnv
+from unilab.tasks.manipulation.table_tennis.pace_reference import PaceIncomingReference
+from unilab.tasks.manipulation.table_tennis.pace_training import PaceReturnEnv, PaceReturnEnvCfg
+
+if TYPE_CHECKING:
+    from unisim.backend.base import SimBackend
+
+    from unilab.base.entity import Entity
+    from unilab.base.np_env import NpEnvState
+
+
+class LegalFeedExhaustedError(RuntimeError):
+    """The allowed draws did not produce a legal incoming ball."""
+
+
+def sample_legal_pace_short_launch(
+    rng: np.random.Generator,
+    launcher_cfg: DirectFeedLauncherCfg,
+    reference: PaceIncomingReference,
+    *,
+    max_attempts: int = 32,
+) -> BallLaunch:
+    """Select the first physically legal PACE Short draw without conditioning on the robot."""
+    if not isinstance(launcher_cfg, DirectFeedLauncherCfg):
+        raise TypeError("Legal PACE Short sampling requires a DirectFeedLauncherCfg")
+    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts <= 0:
+        raise ValueError("max_attempts must be a positive integer")
+    reasons: set[str] = set()
+    for _ in range(max_attempts):
+        launch = sample_ball_launch(rng, launcher_cfg)
+        x, y, _ = launch.position
+        vx, vy, _ = launch.linear_velocity
+        crossing_y = y - x * vy / vx
+        if x <= 0 or abs(crossing_y) > (
+            BallLauncherCfg.table_half_width - BallLauncherCfg.ball_radius
+        ):
+            reasons.add("outside_net_span")
+            continue
+        result = reference.predict(
+            np.asarray([launch.position], dtype=np.float64),
+            np.asarray([launch.linear_velocity], dtype=np.float64),
+        )
+        if result.valid[0]:
+            return launch
+        reasons.add(result.reason[0] or "invalid_reference")
+    raise LegalFeedExhaustedError(
+        f"No legal PACE Short feed in {max_attempts} draws ({', '.join(sorted(reasons))})"
+    )
+
+
+class PaceLegalBallLauncher(ManagerTermBase):
+    """Launch physically validated PACE Short balls (100% legal incoming distribution)."""
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: PaceReturnEnv):
+        super().__init__(env)
+        if set(cfg.params) - {"launcher_cfg", "focus_probability"}:
+            raise ValueError("Unsupported PaceLegalBallLauncher parameter")
+        probability = cfg.params.get("focus_probability", 0.0)
+        if (
+            isinstance(probability, bool)
+            or not isinstance(probability, Real)
+            or not np.isfinite(probability)
+            or probability != 0
+        ):
+            raise ValueError("Only the independent feed (focus_probability=0) is supported")
+        launcher = cfg.params.get("launcher_cfg")
+        if launcher is None:
+            launcher, _ = load_pace_short_feed()
+        if not isinstance(launcher, DirectFeedLauncherCfg):
+            raise TypeError("PaceLegalBallLauncher launcher_cfg must be DirectFeedLauncherCfg")
+        self._launcher = launcher
+        self._ball = SceneEntityCfg("ball")
+
+    def __call__(
+        self,
+        env: PaceReturnEnv,
+        env_ids: np.ndarray | None,
+        launcher_cfg: DirectFeedLauncherCfg | None = None,
+        focus_probability: float = 0.0,
+    ) -> None:
+        del launcher_cfg, focus_probability
+        assert env.reference_backend is not None
+        ids = resolve_env_ids(env, env_ids)
+        asset = cast("Entity", env.scene[self._ball.name])
+        root_states = np.array(asset.data.default_root_state[ids], copy=True)
+        for row, env_id in enumerate(ids):
+            launch = sample_legal_pace_short_launch(env.rng, self._launcher, env.reference_backend)
+            root_states[row, :3] = launch.position
+            root_states[row, :3] += env.scene.env_origins[env_id]
+            root_states[row, 7:10] = launch.linear_velocity
+            root_states[row, 10:13] = 0.0
+        asset.write_root_state_to_sim(root_states, env_ids=ids)
 
 
 def continuity_done(env: ContinuousFeedEnv) -> np.ndarray:
     return np.asarray([len(rows) >= env.ball_limit for rows in env.ball_records])
+
+
+def rally_done(env: ContinuousRallyEnv) -> np.ndarray:
+    return np.asarray(
+        [
+            (tracker.done and not tracker.success)
+            or bool(env.serve_timeout[i])
+            or len(env.ball_records[i]) >= env.ball_limit
+            for i, tracker in enumerate(env.return_trackers)
+        ],
+        dtype=bool,
+    )
 
 
 def feed_clock(env: ContinuousFeedEnv, env_ids=None) -> None:
@@ -29,21 +143,21 @@ class ContinuousFeedEnv(PaceReturnEnv):
     ball_limit = 10
     feed_steps = 100
 
-    def __init__(self, cfg, backend, num_envs, predictor):
-        self.ball_records = [[] for _ in range(num_envs)]
+    def __init__(self, cfg: PaceReturnEnvCfg, backend: SimBackend, num_envs: int, predictor):
+        self.ball_records: list[list[dict]] = [[] for _ in range(num_envs)]
         self.ball_number = np.zeros(num_envs, dtype=int)
         self.ball_recorded = np.zeros(num_envs, dtype=bool)
-        self.launches = [{} for _ in range(num_envs)]
-        self.continuity_checks = []
+        self.launches: list[dict] = [{} for _ in range(num_envs)]
+        self.continuity_checks: list[dict] = []
         super().__init__(cfg, backend, num_envs, predictor)
 
-    def _capture_launch(self, ids):
+    def _capture_launch(self, ids: np.ndarray) -> None:
         position = self.scene["ball"].data.root_link_pos_w
         velocity = self.scene["ball"].data.root_link_lin_vel_w
         for i in ids:
             self.launches[i] = {"position": position[i].tolist(), "velocity": velocity[i].tolist()}
 
-    def _on_reset_state_committed(self, env_ids):
+    def _on_reset_state_committed(self, env_ids: np.ndarray) -> None:
         super()._on_reset_state_committed(env_ids)
         for i in env_ids:
             self.ball_records[i] = []
@@ -51,7 +165,7 @@ class ContinuousFeedEnv(PaceReturnEnv):
         self.ball_recorded[env_ids] = False
         self._capture_launch(env_ids)
 
-    def record_ball(self, i, deadline=False):
+    def record_ball(self, i: int, deadline: bool = False) -> None:
         if self.ball_recorded[i]:
             return
         tracker = self.return_trackers[i]
@@ -68,13 +182,13 @@ class ContinuousFeedEnv(PaceReturnEnv):
         )
         self.ball_recorded[i] = True
 
-    def _observe_physics(self, backend):
+    def _observe_physics(self, backend: SimBackend) -> None:
         super()._observe_physics(backend)
         for i, tracker in enumerate(self.return_trackers):
             if tracker.done:
                 self.record_ball(i)
 
-    def advance_feed(self):
+    def advance_feed(self) -> None:
         due = np.flatnonzero(
             (self.episode_length_buf > 0)
             & (self.episode_length_buf % self.feed_steps == 0)
@@ -86,19 +200,27 @@ class ContinuousFeedEnv(PaceReturnEnv):
         for i in due:
             if not self.ball_recorded[i]:
                 self.record_ball(i, deadline=True)
+        launch = self.event_manager.get_term_cfg("launch")
+        self._replace_ball(due, lambda: launch.func(self, due, **launch.params))
+        PaceReturnInterfaceEnv._on_reset_state_committed(self, due)
+        self._start_next_ball(due)
+
+    def _replace_ball(self, due: np.ndarray, stage_ball) -> None:
         robot = self.scene["robot"].data
         before = [
             robot.joint_pos.copy(),
             robot.joint_vel.copy(),
             self.action_manager.action.copy(),
             self.action_manager.get_term("arm").target.copy(),
+            self.action_manager.get_term("rail").target.copy(),
             self.robot_feedback.sample_count.copy(),
             self.robot_feedback.safety_latched.copy(),
+            self.action_manager.prev_action.copy(),
+            self.robot_feedback.previous_velocity.copy(),
         ]
         # Do not apply the reset event mode: it also resets the entire scene.
-        launch = self.event_manager.get_term_cfg("launch")
         with self._reset_state.scoped(due):
-            launch.func(self, due, **launch.params)
+            stage_ball()
             # Legacy transactions initialize unspecified columns from defaults.
             # Stage the measured state unchanged, so issuing a ball cannot
             # restore the robot's home pose. No integration occurs here.
@@ -106,20 +228,20 @@ class ContinuousFeedEnv(PaceReturnEnv):
                 before[0][due], before[1][due], env_ids=due
             )
         self.scene._invalidate_state_reads()
-        PaceReturnInterfaceEnv._on_reset_state_committed(self, due)
-        self._reset_ball_return_state(due)
-        self.ball_number[due] += 1
-        self.ball_recorded[due] = False
-        self._capture_launch(due)
         after = [
             robot.joint_pos.copy(),
             robot.joint_vel.copy(),
             self.action_manager.action.copy(),
             self.action_manager.get_term("arm").target.copy(),
+            self.action_manager.get_term("rail").target.copy(),
             self.robot_feedback.sample_count.copy(),
             self.robot_feedback.safety_latched.copy(),
+            self.action_manager.prev_action.copy(),
+            self.robot_feedback.previous_velocity.copy(),
         ]
         equal = [bool(np.array_equal(a, b)) for a, b in zip(before, after, strict=True)]
+        if len(self.continuity_checks) >= 64:
+            del self.continuity_checks[:-63]
         self.continuity_checks.append({"step": int(self.episode_length_buf[0]), "equal": equal})
         if not all(equal):
             differences = [
@@ -129,3 +251,107 @@ class ContinuousFeedEnv(PaceReturnEnv):
             raise RuntimeError(
                 f"Independent-ball launch changed robot or control memory: equal={equal}, differences={differences}"
             )
+
+    def _start_next_ball(self, due: np.ndarray) -> None:
+        self._reset_ball_return_state(due)
+        self.ball_number[due] += 1
+        self.ball_recorded[due] = False
+        self._capture_launch(due)
+
+
+class ContinuousRallyEnv(ContinuousFeedEnv):
+    """Event-driven 100%-return rally: every legal return triggers the next legal serve.
+
+    Robot state and command memory persist across balls. Any legal landing on the
+    opponent's half-table that exits the table boundary (endline or sideline, or
+    reaches the post-bounce dwell cap) triggers the next validated serve at the
+    following control step until ``ball_limit`` legal returns are completed.
+    """
+
+    post_bounce_dwell_cap_s = 0.35
+
+    def __init__(self, cfg: PaceReturnEnvCfg, backend: SimBackend, num_envs: int, predictor):
+        self.ball_limit = int(cfg.ball_limit)
+        self.pending_feed = np.zeros(num_envs, dtype=bool)
+        self.serve_timeout = np.zeros(num_envs, dtype=bool)
+        self.step_rally_completed = np.zeros(num_envs, dtype=bool)
+        self._completion_awarded = np.zeros(num_envs, dtype=bool)
+        self._opponent_bounce_time = np.full(num_envs, -1.0)
+        super().__init__(cfg, backend, num_envs, predictor)
+
+    def _on_reset_state_committed(self, env_ids: np.ndarray) -> None:
+        super()._on_reset_state_committed(env_ids)
+        self.pending_feed[env_ids] = False
+        self.serve_timeout[env_ids] = False
+        self.step_rally_completed[env_ids] = False
+        self._completion_awarded[env_ids] = False
+        self._opponent_bounce_time[env_ids] = -1.0
+
+    def apply_action(self, actions: np.ndarray, state: NpEnvState) -> np.ndarray:
+        self.step_rally_completed[:] = False
+        return super().apply_action(actions, state)
+
+    def _observe_physics(self, backend: SimBackend) -> None:
+        super()._observe_physics(backend)
+        positions = self.scene["ball"].data.root_link_pos_w
+        now_all = self.physics_substeps * self.physics_dt
+        serve_limit = (self._cfg.serve_horizon_s or 2.0) + 0.5
+        for i, tracker in enumerate(self.return_trackers):
+            now = float(now_all[i])
+            if tracker.success:
+                if self._opponent_bounce_time[i] < 0.0:
+                    self._opponent_bounce_time[i] = now
+                if len(self.ball_records[i]) >= self.ball_limit:
+                    if not self._completion_awarded[i]:
+                        self.step_rally_completed[i] = True
+                        self._completion_awarded[i] = True
+                    continue
+                if self.pending_feed[i]:
+                    continue
+                pos = positions[i]
+                exited_table = (
+                    pos[0] > tracker.table_half_length or abs(pos[1]) > tracker.table_half_width
+                )
+                dwell_reached = (
+                    now - self._opponent_bounce_time[i]
+                ) >= self.post_bounce_dwell_cap_s
+                if exited_table or dwell_reached:
+                    self.pending_feed[i] = True
+            elif not tracker.done and now >= serve_limit:
+                self.serve_timeout[i] = True
+                self.record_ball(i, deadline=True)
+
+    def advance_feed(self) -> None:
+        due = np.flatnonzero(self.pending_feed & ~self.reset_buf)
+        if not len(due):
+            return
+        saved_rewards = self.reward_contributions[due].copy()
+        launch = self.event_manager.get_term_cfg("launch")
+        self._replace_ball(due, lambda: launch.func(self, due, **launch.params))
+        PaceReturnInterfaceEnv._on_reset_state_committed(self, due)
+        self._start_next_ball(due)
+        self.reward_contributions[due] = saved_rewards
+        self.pending_feed[due] = False
+        self.serve_timeout[due] = False
+        self._opponent_bounce_time[due] = -1.0
+
+    def update_state(self, state: NpEnvState) -> NpEnvState:
+        state = super().update_state(state)
+        legal_counts = np.asarray(
+            [sum(bool(r["success"]) for r in rows) for rows in self.ball_records], dtype=np.int64
+        )
+        completed = legal_counts >= self.ball_limit
+        failure_reasons = [
+            "serve_timeout" if self.serve_timeout[i] else self.return_trackers[i].failure_reason
+            for i in range(self.num_envs)
+        ]
+        state.info["return"]["legal_returns"] = legal_counts
+        state.info["return"]["issued_balls"] = self.ball_number + 1
+        state.info["return"]["rally_completed"] = completed
+        state.info["return"]["failure_reason"] = failure_reasons
+        state.info["return"]["ball_records"] = [tuple(rows) for rows in self.ball_records]
+        done = state.terminated | state.truncated
+        if np.any(done):
+            state.info["log"]["rally/legal_returns"] = float(np.mean(legal_counts[done]))
+            state.info["log"]["rally/completion_rate"] = float(np.mean(completed[done]))
+        return state
