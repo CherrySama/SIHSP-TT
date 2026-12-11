@@ -1,6 +1,6 @@
 # @package _global_
-# Continuous 10-ball full-width PACE Short rally with 100% legal opponent return.
-# Single unified 64/89 MLP (TN1222 native I/O); robot never resets between balls.
+# Continuous 10-ball PACE Short rally with zero-teleport in-place opponent return.
+# Single unified 64/89 MLP (TN1222 native I/O); pure task-outcome + physical-safety rewards.
 defaults:
   - /task/panthera_pace/forehand_short_tn24
   - _self_
@@ -23,11 +23,34 @@ env:
       func: unilab.tasks.manipulation.table_tennis.pace_continuity.rally_done
 
 reward:
-  handle_contact_failure:
-    func: unilab.tasks.manipulation.table_tennis.pace_rewards.handle_contact_failure
+  # Disable cold-start process shaping crutches; retain only real outcomes and hardware safety.
+  reaching_paddle:
+    weight: 0.0
+  reaching_rail:
+    weight: 0.0
+  rail_velocity:
+    weight: 0.0
+  paddle_hit:
+    weight: 0.0
+  predicted_landing:
+    weight: 0.0
+  predicted_net:
+    weight: 0.0
+  arm_posture:
+    weight: -0.12
+    params:
+      include_rail: true
+  success:
+    weight: 1.0
+    params:
+      event: success
+      budget: 4.0
+  return_failure:
+    func: unilab.tasks.manipulation.table_tennis.pace_rewards.event_budget
     weight: -1.0
     params:
-      budget: 4.0
+      event: failure
+      budget: 2.0
   rally_completion:
     func: unilab.tasks.manipulation.table_tennis.pace_rewards.rally_completion
     weight: 1.0
@@ -35,15 +58,19 @@ reward:
       budget: 8.0
 
 algo:
-  num_envs: 16
+  num_envs: 32
   num_steps_per_env: 96
   max_iterations: 200
-  save_interval: 25
+  save_interval: 20
   warmstart_reset_optimizer: true
   actor:
     distribution_cfg:
-      init_std: 0.3
+      init_std: 0.15
       std_type: scalar
   algorithm:
-    learning_rate: 0.0003
-    gamma: 0.98
+    num_mini_batches: 4
+    entropy_coef: 0.0005
+    learning_rate: 0.0002
+    desired_kl: 0.008
+    gamma: 0.99
+    lam: 0.97

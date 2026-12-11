@@ -59,11 +59,11 @@ def test_native_ball_launch_keeps_robot_state_and_safety(monkeypatch):
 @pytest.mark.parametrize(
     "exit_position",
     [
-        np.array([[1.42, 0.0, 0.85]], dtype=np.float32),  # endline exit
-        np.array([[0.90, 0.82, 0.85]], dtype=np.float32),  # sideline exit (100% returned too)
+        np.array([[1.36, 0.10, 1.05]], dtype=np.float32),  # strike-plane arrival
+        np.array([[0.90, 0.78, 0.96]], dtype=np.float32),  # sideline exit
     ],
 )
-def test_continuous_rally_continues_on_any_legal_table_exit(monkeypatch, exit_position):
+def test_continuous_rally_continues_with_pace_short_baseline(monkeypatch, exit_position):
     env = _make_env(monkeypatch, "panthera_pace/continuous_short_tn24")
     try:
         assert isinstance(env, ContinuousRallyEnv)
@@ -74,7 +74,6 @@ def test_continuous_rally_continues_on_any_legal_table_exit(monkeypatch, exit_po
         env.step(np.zeros((1, 7), dtype=np.float32))
         q_before = env.scene["robot"].data.joint_pos.copy()
 
-        # Simulate a completed legal bounce on opponent's half followed by table-edge exit.
         tracker = env.return_trackers[0]
         tracker.done = True
         tracker.success = True
@@ -82,7 +81,7 @@ def test_continuous_rally_continues_on_any_legal_table_exit(monkeypatch, exit_po
         with env._reset_state.scoped(np.array([0])):
             states = env.scene["ball"].data.default_root_state[[0]].copy()
             states[0, :3] = exit_position[0]
-            states[0, 7:10] = [4.0, 1.5, 1.0]
+            states[0, 7:10] = [0.0, 0.0, 0.0]
             env.scene["ball"].write_root_state_to_sim(states, env_ids=np.array([0]))
             env.scene["robot"].write_joint_state_to_sim(
                 q_before, env.scene["robot"].data.joint_vel.copy(), env_ids=np.array([0])
@@ -95,6 +94,11 @@ def test_continuous_rally_continues_on_any_legal_table_exit(monkeypatch, exit_po
         assert len(env.ball_records[0]) == 1
         assert env.ball_records[0][0]["success"] is True
         assert all(env.continuity_checks[-1]["equal"])
+        launched_pos = np.asarray(env.launches[0]["position"], dtype=np.float32)
+        launched_vel = np.asarray(env.launches[0]["velocity"], dtype=np.float32)
+        assert np.isclose(launched_pos[0], 1.35) and np.isclose(launched_pos[2], 1.03)
+        assert -5.7 <= launched_vel[0] <= -5.2 and abs(launched_vel[1]) <= 0.36
+        assert env.reference_valid[0]
     finally:
         env.close()
 
@@ -115,12 +119,16 @@ def test_continuous_rally_completes_at_ten_and_terminates_on_handle_failure(monk
         assert state.info["return"]["rally_completed"][0]
         assert state.info["return"]["legal_returns"][0] == 10
 
-        # Reset and verify handle_contact immediately terminates with penalty.
+        # Reset and verify handle_contact immediately terminates with -2.0 failure budget.
         env.reset()
         tracker = env.return_trackers[0]
-        tracker.done = True
-        tracker.success = False
-        tracker.failure_reason = "handle_contact"
+        tracker._fail("handle_contact", 0.4, (-1.2, 0.0, 0.9), (-2.0, 0.0, 0.0))
+        env.step_return_events[0].append(tracker.events[-1])
+        # Verify one-shot event_budget failure term directly and via env.step.
+        from unilab.tasks.manipulation.table_tennis import pace_rewards as rewards
+
+        assert rewards.event_budget(env, "failure", 2.0)[0] * env.step_dt == pytest.approx(2.0)
+        assert rewards.arm_posture(env, include_rail=True)[0] >= rewards.arm_posture(env)[0]
         state = env.step(np.zeros((1, 7), dtype=np.float32))
         assert state.terminated[0]
         assert not state.info["return"]["rally_completed"][0]

@@ -260,14 +260,16 @@ class ContinuousFeedEnv(PaceReturnEnv):
 
 
 class ContinuousRallyEnv(ContinuousFeedEnv):
-    """Event-driven 100%-return rally: every legal return triggers the next legal serve.
+    """Event-driven 100%-return rally using the calibrated PACE Short feed baseline.
 
-    Robot state and command memory persist across balls. Any legal landing on the
-    opponent's half-table that exits the table boundary (endline or sideline, or
-    reaches the post-bounce dwell cap) triggers the next validated serve at the
-    following control step until ``ball_limit`` legal returns are completed.
+    After a legal bounce on the opponent's half-table, the ball continues its real
+    rebound until it reaches the opponent strike plane (``x >= 1.35 m``) or exits
+    the sideline (or reaches ``post_bounce_dwell_cap_s``). At the next control
+    boundary, the feeder launches the next validated PACE Short ball while
+    preserving all robot joint states, targets, and safety history.
     """
 
+    opponent_strike_x = 1.35
     post_bounce_dwell_cap_s = 0.35
 
     def __init__(self, cfg: PaceReturnEnvCfg, backend: SimBackend, num_envs: int, predictor):
@@ -277,6 +279,8 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
         self.step_rally_completed = np.zeros(num_envs, dtype=bool)
         self._completion_awarded = np.zeros(num_envs, dtype=bool)
         self._opponent_bounce_time = np.full(num_envs, -1.0)
+        self._recent_legal_returns: list[int] = []
+        self._recent_completed: list[bool] = []
         super().__init__(cfg, backend, num_envs, predictor)
 
     def _on_reset_state_committed(self, env_ids: np.ndarray) -> None:
@@ -294,6 +298,7 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
     def _observe_physics(self, backend: SimBackend) -> None:
         super()._observe_physics(backend)
         positions = self.scene["ball"].data.root_link_pos_w
+        origins = self.scene.env_origins
         now_all = self.physics_substeps * self.physics_dt
         serve_limit = (self._cfg.serve_horizon_s or 2.0) + 0.5
         for i, tracker in enumerate(self.return_trackers):
@@ -308,17 +313,22 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
                     continue
                 if self.pending_feed[i]:
                     continue
-                pos = positions[i]
-                exited_table = (
-                    pos[0] > tracker.table_half_length or abs(pos[1]) > tracker.table_half_width
+                pos = positions[i] - origins[i]
+                rebounded = pos[2] >= tracker.table_z + tracker.ball_radius + 0.02
+                reached_strike_zone = rebounded and (
+                    pos[0] >= self.opponent_strike_x or abs(pos[1]) >= tracker.table_half_width
                 )
                 dwell_reached = (
                     now - self._opponent_bounce_time[i]
                 ) >= self.post_bounce_dwell_cap_s
-                if exited_table or dwell_reached:
+                if reached_strike_zone or dwell_reached:
                     self.pending_feed[i] = True
-            elif not tracker.done and now >= serve_limit:
+            elif not tracker.done and not self.serve_timeout[i] and now >= serve_limit:
                 self.serve_timeout[i] = True
+                pos = tuple(float(v) for v in (positions[i] - origins[i]))
+                vel = tuple(float(v) for v in self.scene["ball"].data.root_link_lin_vel_w[i])
+                tracker._fail("serve_timeout", now, pos, vel)
+                self.step_return_events[i].append(tracker.events[-1])
                 self.record_ball(i, deadline=True)
 
     def advance_feed(self) -> None:
@@ -352,6 +362,11 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
         state.info["return"]["ball_records"] = [tuple(rows) for rows in self.ball_records]
         done = state.terminated | state.truncated
         if np.any(done):
-            state.info["log"]["rally/legal_returns"] = float(np.mean(legal_counts[done]))
-            state.info["log"]["rally/completion_rate"] = float(np.mean(completed[done]))
+            self._recent_legal_returns.extend(int(v) for v in legal_counts[done])
+            self._recent_completed.extend(bool(v) for v in completed[done])
+            del self._recent_legal_returns[:-32]
+            del self._recent_completed[:-32]
+        if self._recent_legal_returns:
+            state.info["log"]["rally/legal_returns"] = float(np.mean(self._recent_legal_returns))
+            state.info["log"]["rally/completion_rate"] = float(np.mean(self._recent_completed))
         return state

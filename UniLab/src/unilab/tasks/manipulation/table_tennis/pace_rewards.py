@@ -68,7 +68,7 @@ def rail_velocity(
 
 
 def event_budget(env: PaceReturnEnv, event: str, budget: float) -> np.ndarray:
-    if event not in {"paddle_hit", "success"} or not np.isfinite(budget) or budget < 0:
+    if event not in {"paddle_hit", "success", "failure"} or not np.isfinite(budget) or budget < 0:
         raise ValueError("Expected a supported one-shot event and non-negative budget")
     pulse = np.asarray(
         [any(item.kind == event for item in events) for events in env.step_return_events],
@@ -200,30 +200,19 @@ def undesired_contacts(env: PaceReturnEnv) -> np.ndarray:
     return np.sum(env.robot_feedback.contact_seen, axis=1)
 
 
-def arm_posture(env: PaceReturnEnv) -> np.ndarray:
-    """One light posture preference for the arm, including joint1 once."""
-    position = env.scene["robot"].data.joint_pos[:, 1:]
-    return np.sum(np.abs(position - env.nominal_joint_position[1:]), axis=1)
+def arm_posture(env: PaceReturnEnv, include_rail: bool = False) -> np.ndarray:
+    """One light posture preference for the arm (and optionally the rail)."""
+    if not isinstance(include_rail, bool):
+        raise TypeError("include_rail must be boolean")
+    start = 0 if include_rail else 1
+    position = env.scene["robot"].data.joint_pos[:, start:]
+    return np.sum(np.abs(position - env.nominal_joint_position[start:]), axis=1)
 
 
 def safety_failure(env: PaceReturnEnv, budget: float = 20.0) -> np.ndarray:
     if not np.isfinite(budget) or budget < 0:
         raise ValueError("Safety failure budget must be finite and non-negative")
     return budget * env.robot_feedback.new_safety_failure / env.step_dt
-
-
-def handle_contact_failure(env: PaceReturnEnv, budget: float = 4.0) -> np.ndarray:
-    """One-shot penalty when a ball terminates by striking the paddle handle."""
-    if not np.isfinite(budget) or budget < 0:
-        raise ValueError("Handle contact budget must be finite and non-negative")
-    pulse = np.asarray(
-        [
-            any(item.kind == "failure" and item.reason == "handle_contact" for item in events)
-            for events in env.step_return_events
-        ],
-        dtype=np.float32,
-    )
-    return budget * pulse / env.step_dt
 
 
 def rally_completion(env: PaceReturnEnv, budget: float = 8.0) -> np.ndarray:
