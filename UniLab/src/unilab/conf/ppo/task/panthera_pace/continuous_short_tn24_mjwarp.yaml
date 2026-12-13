@@ -1,0 +1,24 @@
+# @package _global_
+# GPU-accelerated (mjwarp) continuous 10-ball PACE Short rally training.
+# Keeps exact 4 kHz physics (sim_dt=0.00025) and the identical 64/89 MLP I/O
+# contract so checkpoints evaluate directly on CPU MuJoCo without conversion.
+defaults:
+  - /task/panthera_pace/continuous_short_tn24
+  - _self_
+
+env:
+  physics_observe_substeps: 4
+  mjwarp_nconmax: 64
+  mjwarp_njmax: 128
+
+training:
+  sim_backend: mjwarp
+  device: cuda:0
+
+algo:
+  num_envs: 512
+  num_steps_per_env: 48
+  max_iterations: 500
+  save_interval: 250
+  algorithm:
+    num_mini_batches: 8

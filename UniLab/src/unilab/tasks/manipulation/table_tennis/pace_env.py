@@ -65,11 +65,21 @@ class PaceInterfaceEnvCfg(ManagerBasedRlEnvCfg):
     paddle_release_debounce_s: float = 0.0
     paddle_face_alignment: float = 0.9
     serve_horizon_s: float | None = None
+    physics_observe_substeps: int = 1
 
     def validate(self) -> None:
         super().validate()
         if not np.isclose(self.ctrl_dt, 0.02) or not np.isclose(self.sim_dt, 0.00025):
             raise ValueError("PACE interface requires 50 Hz sensing/control and 4 kHz physics")
+        if (
+            isinstance(self.physics_observe_substeps, bool)
+            or not isinstance(self.physics_observe_substeps, int)
+            or self.physics_observe_substeps < 1
+            or self.sim_substeps % self.physics_observe_substeps != 0
+        ):
+            raise ValueError(
+                "physics_observe_substeps must be a positive integer dividing sim_substeps"
+            )
         for value in (self.observation_noise_std, self.paddle_release_debounce_s):
             if not np.isfinite(value) or value < 0:
                 raise ValueError("Observation noise and release debounce must be non-negative")
@@ -244,7 +254,9 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         self._predictor = predictor
         self.pace_cfg = cfg
         super().__init__(cfg, backend, num_envs)
-        self.physics_backend.set_post_step_observer(self._observe_physics)
+        self._chunked_gpu_stepping = self.physics_backend.backend_type == "mjwarp"
+        if not self._chunked_gpu_stepping:
+            self.physics_backend.set_post_step_observer(self._observe_physics)
 
     def _load_managers(self) -> None:
         # These fields must exist before ObservationManager infers term shapes.
@@ -270,6 +282,9 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         self.step_return_events: list[list[ReturnEvent]] = [[] for _ in range(self.num_envs)]
         self.step_contact_samples: list[list[dict]] = [[] for _ in range(self.num_envs)]
         self._previous_contacts: list[set[str]] = [set() for _ in range(self.num_envs)]
+        self._prev_has_contact = np.zeros(self.num_envs, dtype=np.bool_)
+        self._tracker_needs_flight_tick = np.zeros(self.num_envs, dtype=np.bool_)
+        self._paddle_contact_active = np.zeros(self.num_envs, dtype=np.bool_)
         self._next_sensor_seed: int | None = None
         super()._load_managers()
 
@@ -279,9 +294,25 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         )
 
     def _configure_action_control(self) -> None:
+        if self.physics_backend.backend_type == "mjwarp":
+            self._uses_pre_step_control = False
+            return
         # Drag needs this callback even if all policy targets are held constant.
         self.physics_backend.set_pre_step_control(self._apply_pace_control)
         self._uses_pre_step_control = True
+
+    def _step_physics(self, ctrl: np.ndarray, sim_substeps: int) -> dict | None:
+        if not self._chunked_gpu_stepping:
+            return self._backend.step(ctrl, sim_substeps)
+        chunk = self.pace_cfg.physics_observe_substeps
+        result = None
+        for _ in range(sim_substeps // chunk):
+            output = self._apply_pace_control(self._backend, ctrl)
+            if output.force is not None:
+                self._backend.apply_body_force(output.body_ids, output.force)
+            result = self._backend.step(output.ctrl, chunk)
+            self._observe_physics(self._backend, substeps=chunk)
+        return result
 
     def _apply_pace_control(self, backend: SimBackend, control: np.ndarray) -> PreStepControlOutput:
         ctrl = super()._apply_manager_control(backend, control)
@@ -292,12 +323,20 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             force=self.air_drag.force(velocity, radius=self._ball_radius),
         )
 
-    def _observe_physics(self, backend: SimBackend) -> None:
-        self.physics_substeps[self._tracking_active] += 1
-        positions = backend.get_body_pos_w(self._ball_ids)[:, 0]
-        velocities = backend.get_body_lin_vel_w(self._ball_ids)[:, 0]
+    def _observe_physics(self, backend: SimBackend, *, substeps: int = 1) -> None:
+        self.physics_substeps[self._tracking_active] += substeps
         contacts = self._contacts.read()
         paddle = self._paddle_contacts.read().reshape(self.num_envs, 4, 4)
+        self._paddle_contact_active[:] = False
+        any_contact = np.any(contacts > 0, axis=1) | np.any(paddle[:, :, 0] > 0, axis=1)
+        active_indices = np.flatnonzero(
+            self._tracking_active
+            & (any_contact | self._prev_has_contact | self._tracker_needs_flight_tick)
+        )
+        if not len(active_indices):
+            return
+        positions = backend.get_body_pos_w(self._ball_ids)[:, 0]
+        velocities = backend.get_body_lin_vel_w(self._ball_ids)[:, 0]
         table = self._table_contacts.read().reshape(self.num_envs, 4, 7)
         # Local +Z is the striking-surface normal; both planar faces are usable.
         q = backend.get_body_quat_w(self._paddle_ids)[:, 0]
@@ -310,7 +349,7 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             axis=1,
         )
         alignment = np.abs(np.sum(paddle[:, :, 1:] * normal[:, None, :], axis=-1))
-        for index in np.flatnonzero(self._tracking_active):
+        for index in active_indices:
             labels = {
                 label for column, label in enumerate(_CONTACT_LABELS) if contacts[index, column] > 0
             }
@@ -326,6 +365,7 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             if np.any(found):
                 if np.all(alignment[index, found] >= self.pace_cfg.paddle_face_alignment):
                     labels.add("paddle")
+                    self._paddle_contact_active[index] = True
                 else:
                     labels.add("robot")  # Cylinder rim contact is not a planar-face hit.
             table_position = None
@@ -358,12 +398,19 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
                     }
                 )
             self._previous_contacts[index] = labels.copy()
-            events = self.return_trackers[index].observe(
+            self._prev_has_contact[index] = bool(labels)
+            tracker = self.return_trackers[index]
+            events = tracker.observe(
                 timestamp,
                 positions[index],
                 velocities[index],
                 labels,
                 table_contact_position=table_position,
+            )
+            self._tracker_needs_flight_tick[index] = (
+                tracker.hit_time is not None
+                and tracker.net_crossing_time is None
+                and not tracker.done
             )
             self.step_return_events[index].extend(events)
 
@@ -441,6 +488,9 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             self.step_return_events[index] = []
             self.step_contact_samples[index] = []
             self._previous_contacts[index] = set()
+        self._prev_has_contact[ids] = False
+        self._tracker_needs_flight_tick[ids] = False
+        self._paddle_contact_active[ids] = False
         self._tracking_active[ids] = True
         self.sensor.sample(positions[ids], 0.0, env_ids=ids)
         if not self._autoreset_reset_active and self.state is not None:

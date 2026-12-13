@@ -196,6 +196,9 @@ class NpEnv(ABEnv):
             )
         return np.zeros((self._num_envs,), dtype=np.uint32)
 
+    def _step_physics(self, ctrl: np.ndarray, sim_substeps: int) -> dict | None:
+        return self._backend.step(ctrl, sim_substeps)
+
     def step(self, actions: np.ndarray) -> NpEnvState:
         step_t0 = time.perf_counter()
 
@@ -221,7 +224,7 @@ class NpEnv(ABEnv):
                 )
 
         t0 = time.perf_counter()
-        backend_result = self._backend.step(ctrl, self._cfg.sim_substeps)
+        backend_result = self._step_physics(ctrl, self._cfg.sim_substeps)
         step_core_time = time.perf_counter() - t0
 
         t0 = time.perf_counter()

@@ -35,7 +35,7 @@
       <geom name="net_post_pos" type="cylinder" pos="0 0.79 0.83625" size="0.012 0.095" material="frame_material" />
       <geom name="net_post_neg" type="cylinder" pos="0 -0.79 0.83625" size="0.012 0.095" material="frame_material" />
     </body>
-    <geom name="rail_beam" type="box" pos="-1.53 0 0.64" size="0.07 0.90 0.045" material="frame_material" />
+    <geom name="rail_beam" type="box" pos="-1.53 0 0.639" size="0.07 0.90 0.045" material="frame_material" />
     <geom name="rail_support_pos" type="box" pos="-1.53 0.76 0.31" size="0.08 0.06 0.31" material="frame_material" />
     <geom name="rail_support_neg" type="box" pos="-1.53 -0.76 0.31" size="0.08 0.06 0.31" material="frame_material" />
     <body name="ball" pos="0.75 0 0.95">

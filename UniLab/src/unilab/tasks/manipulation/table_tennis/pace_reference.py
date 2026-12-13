@@ -215,3 +215,164 @@ class PaceIncomingReference:
                 self._done = True
         self._previous_position, self._previous_velocity = position, velocity
         self._table_contact = has_table
+
+
+class FastIncomingReference:
+    """Vectorized NumPy ballistic + quadratic-drag incoming reference for GPU training.
+
+    Avoids per-ball serial 4 kHz CPU MuJoCo rollouts during large-batch GPU resets
+    while matching ``PaceIncomingReference`` bounce validity and apex estimates.
+    """
+
+    _ball_radius: float = 0.02
+    _ball_mass: float = 0.0027
+    _table_z: float = 0.76
+    _table_half_x: float = 1.37
+    _table_half_y: float = 0.7625
+    _net_top_z: float = 0.9125
+    _net_half_x: float = 0.006
+    _net_half_y: float = 0.79
+    _restitution_z: float = 0.89
+    _tangential_retain: float = 0.86
+    _dt: float = 0.002
+
+    def __init__(
+        self,
+        *,
+        physics_dt: float = 0.00025,
+        max_seconds: float = 1.8,
+        air_drag: BallAerodynamicsCfg | None = None,
+    ) -> None:
+        del physics_dt
+        self.max_steps = int(np.ceil(max_seconds / self._dt))
+        self.air_drag = load_pace_short_feed()[1] if air_drag is None else air_drag
+
+    def close(self) -> None:
+        return None
+
+    def predict(self, positions: np.ndarray, velocities: np.ndarray) -> IncomingReferenceBatch:
+        pos = np.asarray(positions, dtype=np.float64).copy()
+        vel = np.asarray(velocities, dtype=np.float64).copy()
+        n = pos.shape[0]
+        apex_pos = np.zeros((n, 3), dtype=np.float64)
+        apex_time = np.zeros(n, dtype=np.float64)
+        bounce_pos = np.zeros((n, 3), dtype=np.float64)
+        bounce_time = np.zeros(n, dtype=np.float64)
+        valid = np.zeros(n, dtype=np.bool_)
+        reasons: list[str | None] = [None] * n
+
+        active = np.ones(n, dtype=np.bool_)
+        bounced = np.zeros(n, dtype=np.bool_)
+        dt = self._dt
+        inv_mass = 1.0 / self._ball_mass
+        drag_k = 0.5 * self.air_drag.air_density * self.air_drag.drag_coefficient * (
+            np.pi * self._ball_radius**2
+        ) * inv_mass
+        bounce_z = self._table_z + self._ball_radius
+
+        for step in range(1, self.max_steps + 1):
+            idx = np.flatnonzero(active)
+            if not len(idx):
+                break
+            p = pos[idx]
+            v = vel[idx]
+            prev_p = p.copy()
+            prev_v = v.copy()
+            speed = np.linalg.norm(v, axis=1, keepdims=True)
+            acc = -drag_k * speed * v
+            acc[:, 2] -= 9.81
+            v_new = v + acc * dt
+            p_new = p + 0.5 * (v + v_new) * dt
+            t_now = step * dt
+
+            # Net collision check (crossed x=0 below net top)
+            crossed_net = (prev_p[:, 0] > self._net_half_x) & (p_new[:, 0] <= self._net_half_x)
+            if np.any(crossed_net):
+                frac = (prev_p[crossed_net, 0] - self._net_half_x) / np.maximum(
+                    prev_p[crossed_net, 0] - p_new[crossed_net, 0], 1e-12
+                )
+                y_net = prev_p[crossed_net, 1] + frac * (
+                    p_new[crossed_net, 1] - prev_p[crossed_net, 1]
+                )
+                z_net = prev_p[crossed_net, 2] + frac * (
+                    p_new[crossed_net, 2] - prev_p[crossed_net, 2]
+                )
+                hit_net = (np.abs(y_net) <= self._net_half_y + self._ball_radius) & (
+                    z_net <= self._net_top_z + self._ball_radius
+                )
+                if np.any(hit_net):
+                    bad_ids = idx[np.flatnonzero(crossed_net)[hit_net]]
+                    active[bad_ids] = False
+                    for b in bad_ids:
+                        reasons[int(b)] = "incoming_net_contact"
+
+            # Floor collision check
+            hit_floor = p_new[:, 2] <= self._ball_radius
+            if np.any(hit_floor):
+                bad_ids = idx[hit_floor]
+                active[bad_ids] = False
+                for b in bad_ids:
+                    if reasons[int(b)] is None:
+                        reasons[int(b)] = "floor_contact"
+
+            # Table bounce check (descending across table plane within table bounds)
+            desc = (prev_p[:, 2] >= bounce_z) & (p_new[:, 2] < bounce_z) & (v_new[:, 2] < 0)
+            if np.any(desc):
+                d_local = np.flatnonzero(desc)
+                frac = (prev_p[d_local, 2] - bounce_z) / np.maximum(
+                    prev_p[d_local, 2] - p_new[d_local, 2], 1e-12
+                )
+                xb = prev_p[d_local, 0] + frac * (p_new[d_local, 0] - prev_p[d_local, 0])
+                yb = prev_p[d_local, 1] + frac * (p_new[d_local, 1] - prev_p[d_local, 1])
+                on_table = (np.abs(xb) <= self._table_half_x) & (
+                    np.abs(yb) <= self._table_half_y
+                )
+                for k_pos in np.flatnonzero(on_table):
+                    loc = int(d_local[k_pos])
+                    gid = int(idx[loc])
+                    if not active[gid]:
+                        continue
+                    if bounced[gid]:
+                        active[gid] = False
+                        reasons[gid] = "second_table_bounce"
+                    elif xb[k_pos] >= 0.0:
+                        active[gid] = False
+                        reasons[gid] = "first_bounce_not_own_half"
+                    else:
+                        bounced[gid] = True
+                        t_b = (step - 1 + float(frac[k_pos])) * dt
+                        bounce_pos[gid] = [xb[k_pos], yb[k_pos], bounce_z]
+                        bounce_time[gid] = t_b
+                        p_new[loc, 2] = bounce_z + (bounce_z - p_new[loc, 2]) * self._restitution_z
+                        v_new[loc, 2] = -v_new[loc, 2] * self._restitution_z
+                        v_new[loc, 0] *= self._tangential_retain
+                        v_new[loc, 1] *= self._tangential_retain
+
+            # Post-bounce apex check (vz crosses from >0 to <=0)
+            apex_hit = bounced[idx] & (prev_v[:, 2] > 0.0) & (v_new[:, 2] <= 0.0)
+            if np.any(apex_hit):
+                for loc in np.flatnonzero(apex_hit):
+                    gid = int(idx[loc])
+                    if not active[gid]:
+                        continue
+                    frac = prev_v[loc, 2] / max(prev_v[loc, 2] - v_new[loc, 2], 1e-12)
+                    apex_pos[gid] = prev_p[loc] + frac * (p_new[loc] - prev_p[loc])
+                    apex_time[gid] = t_now - dt + frac * dt
+                    valid[gid] = True
+                    active[gid] = False
+
+            pos[idx] = p_new
+            vel[idx] = v_new
+
+        for gid in np.flatnonzero(active):
+            if reasons[int(gid)] is None:
+                reasons[int(gid)] = "no_apex_within_horizon"
+
+        return IncomingReferenceBatch(
+            apex_position=apex_pos,
+            apex_time=apex_time,
+            bounce_position=bounce_pos,
+            bounce_time=bounce_time,
+            valid=valid,
+            reason=tuple(reasons),
+        )

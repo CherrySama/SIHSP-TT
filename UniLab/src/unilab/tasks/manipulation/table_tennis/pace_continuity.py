@@ -23,7 +23,10 @@ from unilab.tasks.manipulation.table_tennis.ball_launcher import (
     sample_ball_launch,
 )
 from unilab.tasks.manipulation.table_tennis.pace_env import PaceReturnInterfaceEnv
-from unilab.tasks.manipulation.table_tennis.pace_reference import PaceIncomingReference
+from unilab.tasks.manipulation.table_tennis.pace_reference import (
+    FastIncomingReference,
+    PaceIncomingReference,
+)
 from unilab.tasks.manipulation.table_tennis.pace_training import PaceReturnEnv, PaceReturnEnvCfg
 
 if TYPE_CHECKING:
@@ -107,12 +110,46 @@ class PaceLegalBallLauncher(ManagerTermBase):
         ids = resolve_env_ids(env, env_ids)
         asset = cast("Entity", env.scene[self._ball.name])
         root_states = np.array(asset.data.default_root_state[ids], copy=True)
-        for row, env_id in enumerate(ids):
-            launch = sample_legal_pace_short_launch(env.rng, self._launcher, env.reference_backend)
-            root_states[row, :3] = launch.position
-            root_states[row, :3] += env.scene.env_origins[env_id]
-            root_states[row, 7:10] = launch.linear_velocity
-            root_states[row, 10:13] = 0.0
+        if isinstance(env.reference_backend, FastIncomingReference) and len(ids) > 1:
+            n = len(ids)
+            pending = np.arange(n, dtype=np.intp)
+            positions = np.empty((n, 3), dtype=np.float64)
+            velocities = np.empty((n, 3), dtype=np.float64)
+            max_y = BallLauncherCfg.table_half_width - BallLauncherCfg.ball_radius
+            for _ in range(32):
+                if not len(pending):
+                    break
+                cand_p = np.empty((len(pending), 3), dtype=np.float64)
+                cand_v = np.empty((len(pending), 3), dtype=np.float64)
+                for k in range(len(pending)):
+                    draw = sample_ball_launch(env.rng, self._launcher)
+                    cand_p[k] = draw.position
+                    cand_v[k] = draw.linear_velocity
+                crossing_y = cand_p[:, 1] - cand_p[:, 0] * cand_v[:, 1] / cand_v[:, 0]
+                span_ok = (cand_p[:, 0] > 0.0) & (np.abs(crossing_y) <= max_y)
+                ref = env.reference_backend.predict(cand_p, cand_v)
+                ok = span_ok & ref.valid
+                if np.any(ok):
+                    accepted = pending[ok]
+                    positions[accepted] = cand_p[ok]
+                    velocities[accepted] = cand_v[ok]
+                pending = pending[~ok]
+            if len(pending):
+                raise LegalFeedExhaustedError(
+                    f"No legal PACE Short feed in 32 batched draws ({len(pending)} remaining)"
+                )
+            root_states[:, :3] = positions + env.scene.env_origins[ids]
+            root_states[:, 7:10] = velocities
+            root_states[:, 10:13] = 0.0
+        else:
+            for row, env_id in enumerate(ids):
+                launch = sample_legal_pace_short_launch(
+                    env.rng, self._launcher, env.reference_backend
+                )
+                root_states[row, :3] = launch.position
+                root_states[row, :3] += env.scene.env_origins[env_id]
+                root_states[row, 7:10] = launch.linear_velocity
+                root_states[row, 10:13] = 0.0
         asset.write_root_state_to_sim(root_states, env_ids=ids)
 
 
@@ -182,10 +219,10 @@ class ContinuousFeedEnv(PaceReturnEnv):
         )
         self.ball_recorded[i] = True
 
-    def _observe_physics(self, backend: SimBackend) -> None:
-        super()._observe_physics(backend)
+    def _observe_physics(self, backend: SimBackend, *, substeps: int = 1) -> None:
+        super()._observe_physics(backend, substeps=substeps)
         for i, tracker in enumerate(self.return_trackers):
-            if tracker.done:
+            if tracker.done and not self.ball_recorded[i]:
                 self.record_ball(i)
 
     def advance_feed(self) -> None:
@@ -295,38 +332,49 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
         self.step_rally_completed[:] = False
         return super().apply_action(actions, state)
 
-    def _observe_physics(self, backend: SimBackend) -> None:
-        super()._observe_physics(backend)
-        positions = self.scene["ball"].data.root_link_pos_w
-        origins = self.scene.env_origins
+    def _observe_physics(self, backend: SimBackend, *, substeps: int = 1) -> None:
+        super()._observe_physics(backend, substeps=substeps)
         now_all = self.physics_substeps * self.physics_dt
         serve_limit = (self._cfg.serve_horizon_s or 2.0) + 0.5
-        for i, tracker in enumerate(self.return_trackers):
+        succeeded = [
+            i
+            for i, tracker in enumerate(self.return_trackers)
+            if tracker.success and not self.pending_feed[i]
+        ]
+        over_limit = np.flatnonzero(~self.serve_timeout & (now_all >= serve_limit))
+        timed_out = [int(i) for i in over_limit if not self.return_trackers[int(i)].done]
+        if not succeeded and not timed_out:
+            return
+        positions = self.scene["ball"].data.root_link_pos_w
+        origins = self.scene.env_origins
+        for i in succeeded:
             now = float(now_all[i])
-            if tracker.success:
-                if self._opponent_bounce_time[i] < 0.0:
-                    self._opponent_bounce_time[i] = now
-                if len(self.ball_records[i]) >= self.ball_limit:
-                    if not self._completion_awarded[i]:
-                        self.step_rally_completed[i] = True
-                        self._completion_awarded[i] = True
-                    continue
-                if self.pending_feed[i]:
-                    continue
-                pos = positions[i] - origins[i]
-                rebounded = pos[2] >= tracker.table_z + tracker.ball_radius + 0.02
-                reached_strike_zone = rebounded and (
-                    pos[0] >= self.opponent_strike_x or abs(pos[1]) >= tracker.table_half_width
-                )
-                dwell_reached = (
-                    now - self._opponent_bounce_time[i]
-                ) >= self.post_bounce_dwell_cap_s
-                if reached_strike_zone or dwell_reached:
-                    self.pending_feed[i] = True
-            elif not tracker.done and not self.serve_timeout[i] and now >= serve_limit:
+            if self._opponent_bounce_time[i] < 0.0:
+                self._opponent_bounce_time[i] = now
+            if len(self.ball_records[i]) >= self.ball_limit:
+                if not self._completion_awarded[i]:
+                    self.step_rally_completed[i] = True
+                    self._completion_awarded[i] = True
+                continue
+            tracker = self.return_trackers[i]
+            pos = positions[i] - origins[i]
+            rebounded = pos[2] >= tracker.table_z + tracker.ball_radius + 0.02
+            reached_strike_zone = rebounded and (
+                pos[0] >= self.opponent_strike_x or abs(pos[1]) >= tracker.table_half_width
+            )
+            dwell_reached = (
+                now - self._opponent_bounce_time[i]
+            ) >= self.post_bounce_dwell_cap_s
+            if reached_strike_zone or dwell_reached:
+                self.pending_feed[i] = True
+        if timed_out:
+            velocities = self.scene["ball"].data.root_link_lin_vel_w
+            for i in timed_out:
+                now = float(now_all[i])
                 self.serve_timeout[i] = True
                 pos = tuple(float(v) for v in (positions[i] - origins[i]))
-                vel = tuple(float(v) for v in self.scene["ball"].data.root_link_lin_vel_w[i])
+                vel = tuple(float(v) for v in velocities[i])
+                tracker = self.return_trackers[i]
                 tracker._fail("serve_timeout", now, pos, vel)
                 self.step_return_events[i].append(tracker.events[-1])
                 self.record_ball(i, deadline=True)
