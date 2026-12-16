@@ -96,8 +96,12 @@ def test_continuous_rally_continues_with_pace_short_baseline(monkeypatch, exit_p
         assert all(env.continuity_checks[-1]["equal"])
         launched_pos = np.asarray(env.launches[0]["position"], dtype=np.float32)
         launched_vel = np.asarray(env.launches[0]["velocity"], dtype=np.float32)
-        assert np.isclose(launched_pos[0], 1.35) and np.isclose(launched_pos[2], 1.03)
-        assert -5.7 <= launched_vel[0] <= -5.2 and abs(launched_vel[1]) <= 0.36
+        expected_arrival = np.asarray(exit_position[0], dtype=np.float32)
+        # In-place zero-teleport return: x and y remain at the arrival point (z drops slightly under gravity during the 20 ms tick).
+        assert np.isclose(launched_pos[0], expected_arrival[0], atol=0.02)
+        assert np.isclose(launched_pos[1], expected_arrival[1], atol=0.02)
+        assert np.isclose(launched_pos[2], expected_arrival[2], atol=0.05)
+        assert launched_vel[0] < -3.0
         assert env.reference_valid[0]
     finally:
         env.close()

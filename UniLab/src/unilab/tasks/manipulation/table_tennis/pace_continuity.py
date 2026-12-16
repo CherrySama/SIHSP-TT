@@ -75,6 +75,52 @@ def sample_legal_pace_short_launch(
     )
 
 
+def sample_in_place_opponent_return(
+    rng: np.random.Generator,
+    origin_position: np.ndarray,
+    launcher_cfg: DirectFeedLauncherCfg,
+    reference: PaceIncomingReference | FastIncomingReference,
+    *,
+    max_attempts: int = 32,
+) -> BallLaunch:
+    """Return the ball in-place from its exact arrival position without teleportation.
+
+    Solves a drag-compensated legal return velocity from ``origin_position`` toward
+    the robot's half-table bounce zone and validates it through ``reference``.
+    Falls back to ``sample_legal_pace_short_launch`` only if the arrival point is
+    physically unable to clear the net.
+    """
+    pos0 = np.asarray(origin_position, dtype=np.float64).reshape(3)
+    x0, y0, z0 = float(pos0[0]), float(pos0[1]), float(pos0[2])
+    if x0 > 0.05 and z0 > 0.2:
+        max_y = BallLauncherCfg.table_half_width - BallLauncherCfg.ball_radius
+        z_bounce = 0.76 + BallLauncherCfg.ball_radius
+        for attempt in range(max_attempts):
+            xb = float(rng.uniform(-1.02, -0.58))
+            yb = float(rng.uniform(-0.48, 0.48))
+            t_low, t_high = (0.40, 0.50) if attempt < 16 else (0.36, 0.58)
+            flight_t = float(rng.uniform(t_low, t_high))
+            vx = 1.13 * (xb - x0) / flight_t
+            vy = 1.13 * (yb - y0) / flight_t
+            vz = 1.08 * (z_bounce - z0 + 0.5 * 9.81 * flight_t * flight_t) / flight_t
+            crossing_y = y0 - x0 * vy / vx
+            if abs(crossing_y) > max_y:
+                continue
+            result = reference.predict(
+                np.asarray([[x0, y0, z0]], dtype=np.float64),
+                np.asarray([[vx, vy, vz]], dtype=np.float64),
+            )
+            if result.valid[0]:
+                bp = result.bounce_position[0]
+                return BallLaunch(
+                    position=(x0, y0, z0),
+                    linear_velocity=(vx, vy, vz),
+                    bounce_position=(float(bp[0]), float(bp[1]), float(bp[2])),
+                    bounce_time=float(result.bounce_time[0]),
+                )
+    return sample_legal_pace_short_launch(rng, launcher_cfg, reference, max_attempts=max_attempts)
+
+
 class PaceLegalBallLauncher(ManagerTermBase):
     """Launch physically validated PACE Short balls (100% legal incoming distribution)."""
 
@@ -316,6 +362,7 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
         self.step_rally_completed = np.zeros(num_envs, dtype=bool)
         self._completion_awarded = np.zeros(num_envs, dtype=bool)
         self._opponent_bounce_time = np.full(num_envs, -1.0)
+        self._fallback_launcher_cfg: DirectFeedLauncherCfg | None = None
         self._recent_legal_returns: list[int] = []
         self._recent_completed: list[bool] = []
         super().__init__(cfg, backend, num_envs, predictor)
@@ -379,13 +426,45 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
                 self.step_return_events[i].append(tracker.events[-1])
                 self.record_ball(i, deadline=True)
 
+    def _stage_in_place_return(
+        self,
+        due: np.ndarray,
+        arrival_positions: np.ndarray,
+        launcher_cfg: DirectFeedLauncherCfg,
+    ) -> None:
+        assert self.reference_backend is not None
+        asset = cast("Entity", self.scene["ball"])
+        root_states = np.array(asset.data.default_root_state[due], copy=True)
+        for row, env_id in enumerate(due):
+            launch = sample_in_place_opponent_return(
+                self.rng,
+                arrival_positions[row],
+                launcher_cfg,
+                self.reference_backend,
+            )
+            root_states[row, :3] = launch.position
+            root_states[row, :3] += self.scene.env_origins[env_id]
+            root_states[row, 7:10] = launch.linear_velocity
+            root_states[row, 10:13] = 0.0
+        asset.write_root_state_to_sim(root_states, env_ids=due)
+
     def advance_feed(self) -> None:
         due = np.flatnonzero(self.pending_feed & ~self.reset_buf)
         if not len(due):
             return
         saved_rewards = self.reward_contributions[due].copy()
+        arrival_positions = (
+            self.scene["ball"].data.root_link_pos_w[due] - self.scene.env_origins[due]
+        ).copy()
         launch = self.event_manager.get_term_cfg("launch")
-        self._replace_ball(due, lambda: launch.func(self, due, **launch.params))
+        launcher_cfg = launch.params.get("launcher_cfg")
+        if launcher_cfg is None:
+            if self._fallback_launcher_cfg is None:
+                self._fallback_launcher_cfg, _ = load_pace_short_feed()
+            launcher_cfg = self._fallback_launcher_cfg
+        self._replace_ball(
+            due, lambda: self._stage_in_place_return(due, arrival_positions, launcher_cfg)
+        )
         PaceReturnInterfaceEnv._on_reset_state_committed(self, due)
         self._start_next_ball(due)
         self.reward_contributions[due] = saved_rewards
