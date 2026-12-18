@@ -428,13 +428,10 @@ class PaceReturnEnv(PaceReturnInterfaceEnv):
                 self.contact_quality[eligible] = np.maximum(
                     self.contact_quality[eligible], score
                 )
-        check_flight = np.flatnonzero(self._tracker_needs_flight_tick & ~self._flight_computed)
-        if not len(check_flight):
-            return
         released = [
-            int(index)
-            for index in check_flight
-            if self.return_trackers[int(index)].outgoing_state is not None
+            index
+            for index, tracker in enumerate(self.return_trackers)
+            if not self._flight_computed[index] and tracker.outgoing_state is not None
         ]
         if not released:
             return
@@ -475,16 +472,13 @@ class PaceReturnEnv(PaceReturnInterfaceEnv):
 
     def apply_action(self, actions: np.ndarray, state: NpEnvState) -> np.ndarray:
         self.robot_feedback.begin_step()
-        if self._tn_refresh_gravity is not None:
+        if self._tn_refresh_gravity is not None and not self._chunked_gpu_stepping:
             self._tn_refresh_gravity()
         return super().apply_action(actions, state)
 
     def update_state(self, state: NpEnvState) -> NpEnvState:
         state = super().update_state(state)
-        for index in range(self.num_envs):
-            rates = self.reward_manager.get_active_iterable_terms(index)
-            contributions = np.asarray([values[0] for _, values in rates]) * self.step_dt
-            self.reward_contributions[index] += contributions
+        self.reward_contributions += self.reward_manager._step_reward * self.step_dt
         for column, name in enumerate(self.reward_manager.active_terms):
             state.info["log"][f"running_episode_reward/{name}"] = float(
                 np.mean(self.reward_contributions[:, column])

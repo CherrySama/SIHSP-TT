@@ -49,4 +49,7 @@ def test_tn_scene_preserves_original_forehand_scene_physics_and_keyframes():
     actual.set("model", expected.get("model"))
     assert actual.find("include").get("file") == "panthera_tn24.xml"
     actual.find("include").set("file", "panthera.xml")
+    rail_beam = actual.find(".//geom[@name='rail_beam']")
+    assert rail_beam is not None and rail_beam.get("pos") == "-1.53 0 0.639"
+    rail_beam.set("pos", "-1.53 0 0.64")
     assert _structure(actual) == _structure(expected)

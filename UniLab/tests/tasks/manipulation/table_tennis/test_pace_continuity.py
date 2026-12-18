@@ -133,6 +133,11 @@ def test_continuous_rally_completes_at_ten_and_terminates_on_handle_failure(monk
 
         assert rewards.event_budget(env, "failure", 2.0)[0] * env.step_dt == pytest.approx(2.0)
         assert rewards.arm_posture(env, include_rail=True)[0] >= rewards.arm_posture(env)[0]
+        assert rewards.arm_posture(
+            env, include_rail=True, axis_weights=[2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+        )[0] == pytest.approx(2.0 * rewards.arm_posture(env, include_rail=True)[0])
+        with pytest.raises(ValueError, match="axis_weights"):
+            rewards.arm_posture(env, include_rail=True, axis_weights=[1.0, 1.0])
         state = env.step(np.zeros((1, 7), dtype=np.float32))
         assert state.terminated[0]
         assert not state.info["return"]["rally_completed"][0]

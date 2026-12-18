@@ -200,13 +200,24 @@ def undesired_contacts(env: PaceReturnEnv) -> np.ndarray:
     return np.sum(env.robot_feedback.contact_seen, axis=1)
 
 
-def arm_posture(env: PaceReturnEnv, include_rail: bool = False) -> np.ndarray:
+def arm_posture(
+    env: PaceReturnEnv,
+    include_rail: bool = False,
+    axis_weights: tuple[float, ...] | list[float] | None = None,
+) -> np.ndarray:
     """One light posture preference for the arm (and optionally the rail)."""
     if not isinstance(include_rail, bool):
         raise TypeError("include_rail must be boolean")
     start = 0 if include_rail else 1
-    position = env.scene["robot"].data.joint_pos[:, start:]
-    return np.sum(np.abs(position - env.nominal_joint_position[start:]), axis=1)
+    delta = np.abs(
+        env.scene["robot"].data.joint_pos[:, start:] - env.nominal_joint_position[start:]
+    )
+    if axis_weights is None:
+        return np.sum(delta, axis=1)
+    weights = np.asarray(axis_weights, dtype=np.float64)
+    if weights.shape != (delta.shape[1],) or not np.isfinite(weights).all() or np.any(weights < 0):
+        raise ValueError(f"axis_weights must be {delta.shape[1]} finite non-negative numbers")
+    return np.sum(delta * weights, axis=1)
 
 
 def safety_failure(env: PaceReturnEnv, budget: float = 20.0) -> np.ndarray:

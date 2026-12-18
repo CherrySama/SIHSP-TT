@@ -255,6 +255,7 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         self.pace_cfg = cfg
         super().__init__(cfg, backend, num_envs)
         self._chunked_gpu_stepping = self.physics_backend.backend_type == "mjwarp"
+        self._mjwarp_fused_stepper = None
         if not self._chunked_gpu_stepping:
             self.physics_backend.set_post_step_observer(self._observe_physics)
 
@@ -304,15 +305,13 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
     def _step_physics(self, ctrl: np.ndarray, sim_substeps: int) -> dict | None:
         if not self._chunked_gpu_stepping:
             return self._backend.step(ctrl, sim_substeps)
-        chunk = self.pace_cfg.physics_observe_substeps
-        result = None
-        for _ in range(sim_substeps // chunk):
-            output = self._apply_pace_control(self._backend, ctrl)
-            if output.force is not None:
-                self._backend.apply_body_force(output.body_ids, output.force)
-            result = self._backend.step(output.ctrl, chunk)
-            self._observe_physics(self._backend, substeps=chunk)
-        return result
+        if self._mjwarp_fused_stepper is None:
+            from unilab.tasks.manipulation.table_tennis.pace_mjwarp_fused import (
+                PaceMjwarpFusedStepper,
+            )
+
+            self._mjwarp_fused_stepper = PaceMjwarpFusedStepper(self)
+        return self._mjwarp_fused_stepper.step()
 
     def _apply_pace_control(self, backend: SimBackend, control: np.ndarray) -> PreStepControlOutput:
         ctrl = super()._apply_manager_control(backend, control)

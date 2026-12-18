@@ -435,17 +435,57 @@ class ContinuousRallyEnv(ContinuousFeedEnv):
         assert self.reference_backend is not None
         asset = cast("Entity", self.scene["ball"])
         root_states = np.array(asset.data.default_root_state[due], copy=True)
-        for row, env_id in enumerate(due):
-            launch = sample_in_place_opponent_return(
-                self.rng,
-                arrival_positions[row],
-                launcher_cfg,
-                self.reference_backend,
-            )
-            root_states[row, :3] = launch.position
-            root_states[row, :3] += self.scene.env_origins[env_id]
-            root_states[row, 7:10] = launch.linear_velocity
-            root_states[row, 10:13] = 0.0
+        if isinstance(self.reference_backend, FastIncomingReference) and len(due) > 1:
+            n = len(due)
+            pos0 = np.asarray(arrival_positions, dtype=np.float64)
+            positions = pos0.copy()
+            velocities = np.empty((n, 3), dtype=np.float64)
+            valid_origin = (pos0[:, 0] > 0.05) & (pos0[:, 2] > 0.2)
+            pending = np.flatnonzero(valid_origin)
+            max_y = BallLauncherCfg.table_half_width - BallLauncherCfg.ball_radius
+            z_bounce = 0.76 + BallLauncherCfg.ball_radius
+            for attempt in range(32):
+                if not len(pending):
+                    break
+                m = len(pending)
+                p = pos0[pending]
+                xb = self.rng.uniform(-1.02, -0.58, size=m)
+                yb = self.rng.uniform(-0.48, 0.48, size=m)
+                t_low, t_high = (0.40, 0.50) if attempt < 16 else (0.36, 0.58)
+                ft = self.rng.uniform(t_low, t_high, size=m)
+                vx = 1.13 * (xb - p[:, 0]) / ft
+                vy = 1.13 * (yb - p[:, 1]) / ft
+                vz = 1.08 * (z_bounce - p[:, 2] + 0.5 * 9.81 * ft * ft) / ft
+                crossing_y = p[:, 1] - p[:, 0] * vy / vx
+                span_ok = np.abs(crossing_y) <= max_y
+                cand_v = np.stack((vx, vy, vz), axis=1)
+                ref = self.reference_backend.predict(p, cand_v)
+                ok = span_ok & ref.valid
+                if np.any(ok):
+                    velocities[pending[ok]] = cand_v[ok]
+                pending = pending[~ok]
+            fallback_rows = np.concatenate((np.flatnonzero(~valid_origin), pending))
+            for row in fallback_rows:
+                launch = sample_legal_pace_short_launch(
+                    self.rng, launcher_cfg, self.reference_backend
+                )
+                positions[int(row)] = launch.position
+                velocities[int(row)] = launch.linear_velocity
+            root_states[:, :3] = positions + self.scene.env_origins[due]
+            root_states[:, 7:10] = velocities
+            root_states[:, 10:13] = 0.0
+        else:
+            for row, env_id in enumerate(due):
+                launch = sample_in_place_opponent_return(
+                    self.rng,
+                    arrival_positions[row],
+                    launcher_cfg,
+                    self.reference_backend,
+                )
+                root_states[row, :3] = launch.position
+                root_states[row, :3] += self.scene.env_origins[env_id]
+                root_states[row, 7:10] = launch.linear_velocity
+                root_states[row, 10:13] = 0.0
         asset.write_root_state_to_sim(root_states, env_ids=due)
 
     def advance_feed(self) -> None:
