@@ -66,12 +66,23 @@ class PaceBallObservationState:
         predictor: BallApexMLP,
         *,
         noise_std: float = 0.005,
+        vision_delay_max_steps: int = 0,
+        bias_std: float = 0.0,
+        ou_std: float = 0.0,
         seed: int = 0,
     ) -> None:
         if num_envs < 1 or int(num_envs) != num_envs:
             raise ValueError("num_envs must be a positive integer")
         if noise_std < 0 or not np.isfinite(noise_std):
             raise ValueError("noise_std must be finite and non-negative")
+        if (
+            isinstance(vision_delay_max_steps, bool)
+            or not isinstance(vision_delay_max_steps, int)
+            or vision_delay_max_steps < 0
+        ):
+            raise ValueError("vision_delay_max_steps must be a non-negative integer")
+        if bias_std < 0 or not np.isfinite(bias_std) or ou_std < 0 or not np.isfinite(ou_std):
+            raise ValueError("bias_std and ou_std must be finite and non-negative")
         if predictor.history_len != HISTORY_LENGTH:
             raise ValueError("Frozen predictor must use five position frames")
         if any(parameter.device.type != "cpu" for parameter in predictor.parameters()):
@@ -79,6 +90,11 @@ class PaceBallObservationState:
         self.num_envs = int(num_envs)
         self.predictor = predictor.eval().requires_grad_(False)
         self.noise_std = noise_std
+        self.vision_delay_max_steps = int(vision_delay_max_steps)
+        self.bias_std = float(bias_std)
+        self.ou_std = float(ou_std)
+        self._ou_decay = float(np.exp(-1.0 / 60.0))
+        self._ou_scale = float(np.sqrt(1.0 - self._ou_decay**2))
         self._rngs = [
             np.random.default_rng(child)
             for child in np.random.SeedSequence(seed).spawn(self.num_envs)
@@ -88,6 +104,13 @@ class PaceBallObservationState:
         self._count = np.zeros(self.num_envs, dtype=np.int64)
         self._apex = np.zeros((self.num_envs, 3), dtype=np.float32)
         self._prediction_time = np.full(self.num_envs, -1.0)
+        self._bias = np.zeros((self.num_envs, 3), dtype=np.float32)
+        self._ou = np.zeros((self.num_envs, 3), dtype=np.float32)
+        self._vision_delay = np.zeros(self.num_envs, dtype=np.int64)
+        self._raw_delay_buf = np.zeros(
+            (self.num_envs, self.vision_delay_max_steps + 1, 3), dtype=np.float32
+        )
+        self._delay_filled = np.zeros(self.num_envs, dtype=bool)
 
     def _ids(self, env_ids: np.ndarray | None) -> np.ndarray:
         if env_ids is None:
@@ -120,6 +143,30 @@ class PaceBallObservationState:
         self._count[ids] = 0
         self._apex[ids] = 0
         self._prediction_time[ids] = -1
+        if self.bias_std > 0.0:
+            self._bias[ids] = np.array(
+                [self._rngs[index].normal(0.0, self.bias_std, 3) for index in ids],
+                dtype=np.float32,
+            ).reshape(-1, 3)
+        else:
+            self._bias[ids] = 0.0
+        if self.ou_std > 0.0:
+            self._ou[ids] = np.array(
+                [self._rngs[index].normal(0.0, self.ou_std, 3) for index in ids],
+                dtype=np.float32,
+            ).reshape(-1, 3)
+        else:
+            self._ou[ids] = 0.0
+        if self.vision_delay_max_steps > 0:
+            self._vision_delay[ids] = np.array(
+                [
+                    int(self._rngs[index].integers(0, self.vision_delay_max_steps + 1))
+                    for index in ids
+                ],
+                dtype=np.int64,
+            )
+            self._raw_delay_buf[ids] = 0.0
+            self._delay_filled[ids] = False
 
     def reseed(self, seed: int, env_ids: np.ndarray | None = None) -> None:
         """Replace selected sensor RNG streams without changing any observations.
@@ -155,7 +202,30 @@ class PaceBallObservationState:
             [self._rngs[index].normal(0, self.noise_std, 3) for index in ids],
             dtype=np.float32,
         ).reshape(-1, 3)
-        history[:, -1] = values + noise
+        measured = values + noise
+        if self.bias_std > 0.0:
+            measured = measured + self._bias[ids]
+        if self.ou_std > 0.0:
+            step_ou = np.array(
+                [self._rngs[index].normal(0.0, self.ou_std, 3) for index in ids],
+                dtype=np.float32,
+            ).reshape(-1, 3)
+            self._ou[ids] = self._ou_decay * self._ou[ids] + self._ou_scale * step_ou
+            measured = measured + self._ou[ids]
+        if self.vision_delay_max_steps > 0:
+            unfilled = ~self._delay_filled[ids]
+            if np.any(unfilled):
+                self._raw_delay_buf[ids[unfilled]] = measured[unfilled][:, None, :]
+                self._delay_filled[ids[unfilled]] = True
+            filled = ~unfilled
+            if np.any(filled):
+                f_ids = ids[filled]
+                self._raw_delay_buf[f_ids, :-1] = self._raw_delay_buf[f_ids, 1:]
+                self._raw_delay_buf[f_ids, -1] = measured[filled]
+            delayed = self._raw_delay_buf[ids, -1 - self._vision_delay[ids]]
+            history[:, -1] = delayed
+        else:
+            history[:, -1] = measured
         ready = self._count[ids] + 1 >= HISTORY_LENGTH
         predictions = self._apex[ids].copy()
         if np.any(ready):

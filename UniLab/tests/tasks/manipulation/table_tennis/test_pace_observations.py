@@ -216,3 +216,28 @@ def test_malformed_positions_and_ids_do_not_modify_observations():
     with pytest.raises(ValueError, match="t=0"):
         state.sample(np.zeros((2, 3)), 0.02)
     np.testing.assert_array_equal(state.snapshot(0).sample_count, 0)
+
+
+def test_vision_delay_and_structured_noise_ring_buffer():
+    state = PaceBallObservationState(
+        4,
+        RecordingPredictor(),
+        noise_std=0.0,
+        vision_delay_max_steps=2,
+        bias_std=0.005,
+        ou_std=0.002,
+        seed=42,
+    )
+    state.reset()
+    # Force exact delays [0, 1, 2, 2] to verify FIFO readout deterministically.
+    state._vision_delay[:] = [0, 1, 2, 2]
+    state._bias[:] = 0.0
+    state._ou[:] = 0.0
+    state.bias_std = 0.0
+    state.ou_std = 0.0
+    for step in range(4):
+        pos = np.full((4, 3), float(step), dtype=np.float32)
+        state.sample(pos, step * 0.02)
+    snap = state.snapshot(0.06)
+    # At step 3, env 0 sees 3, env 1 sees 2, env 2 & 3 see 1.
+    np.testing.assert_allclose(snap.positions[:, -1, 0], [3.0, 2.0, 1.0, 1.0])

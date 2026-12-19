@@ -1,0 +1,25 @@
+# @package _global_
+# Symmetric centered home-pose continuous 10-ball PACE Short rally (4 kHz CPU MuJoCo).
+# Uses the native `home` keyframe (rail=0, J1=0) and unlocks J1 scale to ±1.8 rad (±103°)
+# so the robot can execute mirror-symmetric forehand (J1 > 0) and backhand (J1 < 0) strokes.
+defaults:
+  - /task/panthera_pace/continuous_short_tn24
+  - _self_
+
+env:
+  scene:
+    default_keyframe_name: home
+  actions:
+    rail:
+      nominal: 0.0
+      scale: 0.75
+    arm:
+      nominal: [0.0, 0.3, 0.3, 0.0, 0.0, 1.5]
+      scale: [1.8, 0.6, 0.6, 0.6, 0.6, 0.8]
+
+reward:
+  arm_posture:
+    weight: -0.10
+    params:
+      include_rail: true
+      axis_weights: [1.2, 0.05, 1.0, 1.0, 1.0, 1.0, 1.0]

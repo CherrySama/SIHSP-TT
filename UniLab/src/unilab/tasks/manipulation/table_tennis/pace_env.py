@@ -62,6 +62,12 @@ _OBSTACLES = (
 @dataclass
 class PaceInterfaceEnvCfg(ManagerBasedRlEnvCfg):
     observation_noise_std: float = 0.005
+    vision_delay_max_steps: int = 0
+    ball_bias_std: float = 0.0
+    ball_ou_std: float = 0.0
+    action_delay_max_steps: int = 0
+    joint_pos_noise_std: float = 0.0
+    joint_vel_noise_std: float = 0.0
     paddle_release_debounce_s: float = 0.0
     paddle_face_alignment: float = 0.9
     serve_horizon_s: float | None = None
@@ -80,7 +86,20 @@ class PaceInterfaceEnvCfg(ManagerBasedRlEnvCfg):
             raise ValueError(
                 "physics_observe_substeps must be a positive integer dividing sim_substeps"
             )
-        for value in (self.observation_noise_std, self.paddle_release_debounce_s):
+        for name, val in (
+            ("vision_delay_max_steps", self.vision_delay_max_steps),
+            ("action_delay_max_steps", self.action_delay_max_steps),
+        ):
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        for value in (
+            self.observation_noise_std,
+            self.ball_bias_std,
+            self.ball_ou_std,
+            self.joint_pos_noise_std,
+            self.joint_vel_noise_std,
+            self.paddle_release_debounce_s,
+        ):
             if not np.isfinite(value) or value < 0:
                 raise ValueError("Observation noise and release debounce must be non-negative")
         if not 0 < self.paddle_face_alignment <= 1:
@@ -265,8 +284,17 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
             self.num_envs,
             self._predictor,
             noise_std=self.pace_cfg.observation_noise_std,
+            vision_delay_max_steps=self.pace_cfg.vision_delay_max_steps,
+            bias_std=self.pace_cfg.ball_bias_std,
+            ou_std=self.pace_cfg.ball_ou_std,
             seed=int(self._cfg.seed or 0),
         )
+        self._action_delay_max = int(self.pace_cfg.action_delay_max_steps)
+        self._action_delay_steps = np.zeros(self.num_envs, dtype=np.int64)
+        self._action_delay_buf = np.zeros(
+            (self.num_envs, self._action_delay_max + 1, 7), dtype=np.float32
+        )
+        self._obs_rng = np.random.default_rng(int(self._cfg.seed or 0) + 104729)
         _, self.air_drag = load_pace_short_feed()
         self._ball_ids = self.physics_backend.get_body_ids(["ball"])
         self._paddle_ids = self.physics_backend.get_body_ids(["paddle_frame"])
@@ -439,9 +467,19 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         remaining = np.maximum(0.0, horizon - times)[:, None]
         privilege = np.concatenate((position, velocity, flags, remaining), axis=1)
         robot = self.scene["robot"].data
+        q_obs = robot.joint_pos
+        dq_obs = robot.joint_vel
+        if self.pace_cfg.joint_pos_noise_std > 0.0:
+            q_obs = q_obs + self._obs_rng.normal(
+                0.0, self.pace_cfg.joint_pos_noise_std, q_obs.shape
+            ).astype(q_obs.dtype)
+        if self.pace_cfg.joint_vel_noise_std > 0.0:
+            dq_obs = dq_obs + self._obs_rng.normal(
+                0.0, self.pace_cfg.joint_vel_noise_std, dq_obs.shape
+            ).astype(dq_obs.dtype)
         return build_pace_observations(
-            robot.joint_pos,
-            robot.joint_vel,
+            q_obs,
+            dq_obs,
             self.action_manager.action,
             self.sensor.snapshot(times),
             privilege,
@@ -450,6 +488,13 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
     def apply_action(self, actions: np.ndarray, state: NpEnvState) -> np.ndarray:
         self.step_return_events = [[] for _ in range(self.num_envs)]
         self.step_contact_samples = [[] for _ in range(self.num_envs)]
+        if self._action_delay_max > 0:
+            self._action_delay_buf[:, :-1] = self._action_delay_buf[:, 1:]
+            self._action_delay_buf[:, -1] = actions
+            applied = self._action_delay_buf[
+                np.arange(self.num_envs), -1 - self._action_delay_steps
+            ]
+            return super().apply_action(applied, state)
         return super().apply_action(actions, state)
 
     def update_state(self, state: NpEnvState) -> NpEnvState:
@@ -470,6 +515,8 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
     def seed(self, seed: int = -1) -> int:
         actual = super().seed(seed)
         self._next_sensor_seed = actual
+        if hasattr(self, "_obs_rng"):
+            self._obs_rng = np.random.default_rng(actual + 104729)
         return actual
 
     def _on_reset_state_committed(self, env_ids: np.ndarray) -> None:
@@ -491,6 +538,13 @@ class PaceReturnInterfaceEnv(ManagerBasedRlEnv):
         self._tracker_needs_flight_tick[ids] = False
         self._paddle_contact_active[ids] = False
         self._tracking_active[ids] = True
+        if self._action_delay_max > 0:
+            ep_starts = ids[self.episode_length_buf[ids] == 0]
+            if len(ep_starts):
+                self._action_delay_steps[ep_starts] = self._obs_rng.integers(
+                    0, self._action_delay_max + 1, size=len(ep_starts)
+                )
+                self._action_delay_buf[ep_starts] = 0.0
         self.sensor.sample(positions[ids], 0.0, env_ids=ids)
         if not self._autoreset_reset_active and self.state is not None:
             diagnostic = self.state.info.get("return")

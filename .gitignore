@@ -10,12 +10,11 @@ dist/
 # Local models, experiments and generated outputs.
 /artifacts/
 logs/
-/runs/*
-!/runs/stage1/
-/runs/stage1/*
-!/runs/stage1/model_49.pt
-!/runs/stage1/run_config.json
-!/runs/stage1/run_summary.json
+/runs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
 *.log
 .DS_Store
 **/._*

@@ -1,0 +1,30 @@
+# @package _global_
+# GPU-accelerated (mjwarp fused CUDA Graph) symmetric home-pose continuous 10-ball rally.
+# Preserves exact 4 kHz physics (sim_dt=0.00025) and the 64/89 MLP I/O contract.
+defaults:
+  - /task/panthera_pace/continuous_short_tn24_symmetric
+  - _self_
+
+env:
+  physics_observe_substeps: 4
+  mjwarp_nconmax: 64
+  mjwarp_njmax: 128
+
+training:
+  sim_backend: mjwarp
+  device: cuda:0
+
+algo:
+  num_envs: 4096
+  num_steps_per_env: 48
+  max_iterations: 1000
+  save_interval: 250
+  actor:
+    distribution_cfg:
+      init_std: 0.45
+      std_type: scalar
+  algorithm:
+    num_mini_batches: 16
+    entropy_coef: 0.001
+    learning_rate: 0.0003
+    desired_kl: 0.01

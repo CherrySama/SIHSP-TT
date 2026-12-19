@@ -1,0 +1,17 @@
+# @package _global_
+# Sim2Real DR + latency-hardened symmetric home-pose continuous 10-ball rally.
+# Adds Panthera-HT measured visual transmission delay (0..40 ms), control action
+# delay (0..40 ms), structured ball bias + OU drift + white jitter, and joint
+# encoder observation noise while preserving the exact 64/89 MLP I/O contract.
+defaults:
+  - /task/panthera_pace/continuous_short_tn24_symmetric_mjwarp
+  - _self_
+
+env:
+  observation_noise_std: 0.008
+  vision_delay_max_steps: 2
+  ball_bias_std: 0.006
+  ball_ou_std: 0.003
+  action_delay_max_steps: 2
+  joint_pos_noise_std: 0.006
+  joint_vel_noise_std: 0.05
